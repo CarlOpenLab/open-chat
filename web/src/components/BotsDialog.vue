@@ -284,6 +284,7 @@ function startCreate(fromList = false) {
   draft.value = {
     id: "",
     name: "",
+    description: "",
     avatar: randomBotAvatar(),
     agentId,
     modelConfigId: "",
@@ -694,6 +695,19 @@ async function revealBotDir() {
                 </button>
               </div>
             </div>
+          </div>
+
+          <!-- One-line Specialty Description (used in Space ROSTER.md) -->
+          <div class="flex flex-col gap-1.5">
+            <label class="text-[12.5px] fw-560 text-ink flex items-center justify-between">
+              <span>专长简介</span>
+              <span class="text-[11px] fw-400 text-ink-3">用于协作空间花名册，帮助 Lead 精准派发任务</span>
+            </label>
+            <Input
+              v-model:value="draft.description"
+              :maxlength="80"
+              placeholder="一句话说明擅长什么，如：专注 Vue 前端交互与样式优化"
+            />
           </div>
 
           <!-- Default Agent -->

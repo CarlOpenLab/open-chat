@@ -369,6 +369,7 @@ func normalizeBots(bots []Bot) ([]Bot, error) {
 		if b.Name == "" {
 			return nil, errors.New("Bot 名称不能为空")
 		}
+		b.Description = strings.TrimSpace(b.Description)
 		b.Avatar = strings.TrimSpace(b.Avatar)
 		b.AgentID = strings.TrimSpace(b.AgentID)
 		if b.AgentID == "" {

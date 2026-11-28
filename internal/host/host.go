@@ -43,8 +43,9 @@ type Options struct {
 
 // Host owns the conversations and the sidecar.
 type Host struct {
-	opts  Options
-	store *store
+	opts   Options
+	store  *store
+	spaces *spaceStore
 
 	envMu     sync.Mutex
 	envLoaded bool
@@ -62,6 +63,9 @@ type Host struct {
 	liveMu sync.Mutex
 	lives  map[string]*live
 
+	spaceMu       sync.Mutex
+	spaceRuntimes map[string]*spaceRuntime
+
 	termMu sync.Mutex
 	terms  map[string]*termSession
 
@@ -70,12 +74,12 @@ type Host struct {
 	fileSrvBaseURL string
 	fileSrvToken   string
 
-	botMu       sync.Mutex
-	botRunning  map[string]string
-	botRuns     map[string]botRunState
-	botStarted  time.Time
-	botStop     chan struct{}
-	botDone     chan struct{}
+	botMu      sync.Mutex
+	botRunning map[string]string
+	botRuns    map[string]botRunState
+	botStarted time.Time
+	botStop    chan struct{}
+	botDone    chan struct{}
 }
 
 type live struct {
@@ -95,15 +99,21 @@ func New(opts Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
+	spSt, err := openSpaceStore(opts.DataDir)
+	if err != nil {
+		return nil, err
+	}
 	h := &Host{
-		opts:       opts,
-		store:      st,
-		settings:   loadSettings(opts.DataDir),
-		lives:      map[string]*live{},
-		terms:      map[string]*termSession{},
-		botRunning: map[string]string{},
-		botRuns:    map[string]botRunState{},
-		botStarted: time.Now(),
+		opts:          opts,
+		store:         st,
+		spaces:        spSt,
+		settings:      loadSettings(opts.DataDir),
+		lives:         map[string]*live{},
+		spaceRuntimes: map[string]*spaceRuntime{},
+		terms:         map[string]*termSession{},
+		botRunning:    map[string]string{},
+		botRuns:       map[string]botRunState{},
+		botStarted:    time.Now(),
 	}
 	h.startBotScheduler()
 	// Resolve the login environment and warm the sidecar up in the
@@ -127,6 +137,9 @@ func (h *Host) Close() {
 		sc.stop()
 	}
 	h.store.flush()
+	if h.spaces != nil {
+		h.spaces.flush()
+	}
 }
 
 func (h *Host) environ() []string {
@@ -227,6 +240,7 @@ func (h *Host) sidecarDied(sc *sidecarProc) {
 	for _, id := range ids {
 		h.sessionClosed(id, "agent 宿主进程退出了")
 	}
+	h.closeAllSpaceSessions("agent 宿主进程退出了")
 }
 
 func (h *Host) onNotify(method string, params json.RawMessage) {
@@ -237,7 +251,11 @@ func (h *Host) onNotify(method string, params json.RawMessage) {
 			Events []Event `json:"events"`
 		}
 		if json.Unmarshal(params, &p) == nil {
-			h.agentEvents(p.Key, p.Events)
+			if spaceID, botID, ok := parseSpaceSessionKey(p.Key); ok {
+				h.spaceAgentEvents(spaceID, botID, p.Events)
+			} else {
+				h.agentEvents(p.Key, p.Events)
+			}
 		}
 	case "closed":
 		var p struct {
@@ -245,7 +263,11 @@ func (h *Host) onNotify(method string, params json.RawMessage) {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(params, &p) == nil {
-			h.sessionClosed(p.Key, p.Error)
+			if spaceID, botID, ok := parseSpaceSessionKey(p.Key); ok {
+				h.spaceSessionClosed(spaceID, botID, p.Error)
+			} else {
+				h.sessionClosed(p.Key, p.Error)
+			}
 		}
 	}
 }

@@ -29,7 +29,8 @@ type Settings struct {
 type Bot struct {
 	ID            string `json:"id"`
 	Name          string `json:"name"`
-	Avatar        string `json:"avatar,omitempty"` // emoji or local image data URL
+	Description   string `json:"description,omitempty"` // short role / specialty summary for group rosters
+	Avatar        string `json:"avatar,omitempty"`      // emoji or local image data URL
 	AgentID       string `json:"agentId"`
 	ModelConfigID string `json:"modelConfigId,omitempty"`
 	ModelValue    string `json:"modelValue,omitempty"`
@@ -38,6 +39,93 @@ type Bot struct {
 	Enabled       bool   `json:"enabled"`
 	// AutoAllow overrides Settings.AutoAllow for this bot when non-nil.
 	AutoAllow *bool `json:"autoAllow,omitempty"`
+}
+
+// Space is a multi-bot collaboration room with its own directory
+// (SOUL.md, MEMORY.md, ROSTER.md), explicit @ mentions, and a Leader Agent.
+type Space struct {
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	Description         string   `json:"description,omitempty"`
+	Cwd                 string   `json:"cwd,omitempty"` // optional bound project directory
+	Dir                 string   `json:"dir,omitempty"` // on-disk space directory (~/.config/open-chat/spaces/<id>)
+	LeaderMode          string   `json:"leaderMode,omitempty"` // "agent" (space super-admin Leader Bot) | "bot" (an existing member Bot)
+	LeaderName          string   `json:"leaderName,omitempty"`
+	LeaderAvatar        string   `json:"leaderAvatar,omitempty"`
+	LeaderAgentID       string   `json:"leaderAgentId,omitempty"`
+	LeaderModelConfigID string   `json:"leaderModelConfigId,omitempty"`
+	LeaderModelValue    string   `json:"leaderModelValue,omitempty"`
+	LeadBotID           string   `json:"leadBotId,omitempty"`
+	MemberBotIDs        []string `json:"memberBotIds"`
+	AutoAllow           *bool    `json:"autoAllow,omitempty"` // nil = inherit per-bot/global, true/false = space override
+	CreatedAt           int64    `json:"createdAt"`
+	UpdatedAt           int64    `json:"updatedAt"`
+	Pinned              bool     `json:"pinned,omitempty"`
+	Archived            bool     `json:"archived,omitempty"`
+	Preview             string   `json:"preview,omitempty"`
+	// Live derived fields (not persisted):
+	Status        string   `json:"status"`
+	RunningBotIDs []string `json:"runningBotIds,omitempty"`
+	Pending       int      `json:"pending,omitempty"`
+}
+
+// SpaceInput carries user-editable fields when creating or updating a Space.
+type SpaceInput struct {
+	Name                string   `json:"name"`
+	Description         string   `json:"description,omitempty"`
+	Cwd                 string   `json:"cwd,omitempty"`
+	LeaderMode          string   `json:"leaderMode,omitempty"` // "agent" | "bot"
+	LeaderName          string   `json:"leaderName,omitempty"`
+	LeaderAvatar        string   `json:"leaderAvatar,omitempty"`
+	LeaderAgentID       string   `json:"leaderAgentId,omitempty"`
+	LeaderModelConfigID string   `json:"leaderModelConfigId,omitempty"`
+	LeaderModelValue    string   `json:"leaderModelValue,omitempty"`
+	LeadBotID           string   `json:"leadBotId,omitempty"`
+	MemberBotIDs        []string `json:"memberBotIds"`
+	AutoAllow           *bool    `json:"autoAllow,omitempty"`
+}
+
+// SpaceFiles holds a space's on-disk SOUL.md, MEMORY.md and auto-generated ROSTER.md.
+type SpaceFiles struct {
+	SpaceID    string `json:"spaceId"`
+	Dir        string `json:"dir"`
+	Soul       string `json:"soul"`
+	Memory     string `json:"memory"`
+	Roster     string `json:"roster"`
+	SoulPath   string `json:"soulPath"`
+	MemoryPath string `json:"memoryPath"`
+	RosterPath string `json:"rosterPath"`
+}
+
+// SpaceMemberLive reports the live session state of one bot inside a space.
+type SpaceMemberLive struct {
+	BotID       string `json:"botId"`
+	BotName     string `json:"botName"`
+	AgentID     string `json:"agentId"`
+	AgentName   string `json:"agentName"`
+	IsLead      bool   `json:"isLead"`
+	Status      string `json:"status"` // idle | connecting | ready | running | error
+	Error       string `json:"error,omitempty"`
+	Pending     int    `json:"pending,omitempty"`
+	ActiveRunID string `json:"activeRunId,omitempty"`
+}
+
+// SpaceDetail is a space with its transcript and live member states.
+type SpaceDetail struct {
+	Space   Space             `json:"space"`
+	Events  []Event           `json:"events"`
+	Members []SpaceMemberLive `json:"members"`
+}
+
+// SpaceMemberState tracks per-member ACP session and lazy sync cursors on disk.
+type SpaceMemberState struct {
+	BotID        string `json:"botId"`
+	AcpSessionID string `json:"acpSessionId,omitempty"`
+	LastSeenSeq  int64  `json:"lastSeenSeq"`
+	SoulHash     string `json:"soulHash,omitempty"`
+	MemoryHash   string `json:"memoryHash,omitempty"`
+	RosterHash   string `json:"rosterHash,omitempty"`
+	BotFilesHash string `json:"botFilesHash,omitempty"`
 }
 
 // BotFiles holds a bot's on-disk SOUL.md and MEMORY.md contents and paths.
@@ -198,11 +286,14 @@ type AgentUpdateProgress struct {
 
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
-	Kind           string               `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit
+	Kind           string               `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_removed
 	ConversationID string               `json:"conversationId,omitempty"`
+	SpaceID        string               `json:"spaceId,omitempty"`
 	Events         []Event              `json:"events,omitempty"`
 	Live           *LiveState           `json:"live,omitempty"`
 	Meta           *Meta                `json:"meta,omitempty"`
+	Space          *Space               `json:"space,omitempty"`
+	SpaceMembers   []SpaceMemberLive    `json:"spaceMembers,omitempty"`
 	Settings       *Settings            `json:"settings,omitempty"`
 	AgentUpdate    *AgentUpdateProgress `json:"agentUpdate,omitempty"`
 	TermOut        *TermOut             `json:"termOut,omitempty"`
@@ -253,6 +344,7 @@ type Bootstrap struct {
 	Settings      Settings    `json:"settings"`
 	Agents        []AgentInfo `json:"agents"`
 	Conversations []Meta      `json:"conversations"`
+	Spaces        []Space     `json:"spaces"`
 	NodeVersion   string      `json:"nodeVersion"`
 	NodeError     string      `json:"nodeError,omitempty"`
 }

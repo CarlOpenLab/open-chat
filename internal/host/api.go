@@ -33,6 +33,14 @@ func (a *API) Bootstrap() Bootstrap {
 		st := h.liveState(metas[i].ID)
 		metas[i].Status = st.Status
 	}
+	spaces := []Space{}
+	if h.spaces != nil {
+		rawSpaces := h.spaces.list()
+		spaces = make([]Space, 0, len(rawSpaces))
+		for _, sp := range rawSpaces {
+			spaces = append(spaces, h.decorateSpace(sp))
+		}
+	}
 	return Bootstrap{
 		Version:       h.opts.Version,
 		Platform:      runtime.GOOS,
@@ -41,6 +49,7 @@ func (a *API) Bootstrap() Bootstrap {
 		Settings:      h.getSettings(),
 		Agents:        agents,
 		Conversations: metas,
+		Spaces:        spaces,
 		NodeVersion:   nodeVersion,
 		NodeError:     nodeErr,
 	}
@@ -338,6 +347,7 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 	for _, b := range s.Bots {
 		_, _ = h.ensureBotFiles(b.ID)
 	}
+	h.syncAllSpaceRosters()
 	h.scMu.Lock()
 	sc := h.sc
 	h.scMu.Unlock()
@@ -385,6 +395,81 @@ func (a *API) GetBotFiles(botID string) (BotFiles, error) {
 // SaveBotFiles writes a bot's SOUL.md and MEMORY.md atomically to disk.
 func (a *API) SaveBotFiles(botID, soul, memory string) (BotFiles, error) {
 	return a.h.saveBotFiles(botID, soul, memory)
+}
+
+// CreateSpace creates a new multi-bot collaboration space and initializes its SOUL.md, MEMORY.md, and ROSTER.md.
+func (a *API) CreateSpace(in SpaceInput) (Space, error) {
+	return a.h.createSpace(in)
+}
+
+// UpdateSpace updates a space's name, members, lead, directory, or permission policy and refreshes ROSTER.md.
+func (a *API) UpdateSpace(id string, in SpaceInput) (Space, error) {
+	return a.h.updateSpace(id, in)
+}
+
+// DeleteSpace deletes a space, closes its member sessions, and removes its directory.
+func (a *API) DeleteSpace(id string) error {
+	return a.h.deleteSpace(id)
+}
+
+// OpenSpace returns a space's metadata, transcript, and live member states.
+func (a *API) OpenSpace(id string) (SpaceDetail, error) {
+	return a.h.openSpace(id)
+}
+
+// SendSpace sends a user message to a space, routing to explicitly @-mentioned bots or the Lead Agent.
+func (a *API) SendSpace(ctx context.Context, id string, blocks []Block) error {
+	return a.h.sendSpaceMessage(context.WithoutCancel(ctx), id, blocks)
+}
+
+// CancelSpace stops all running bots in a space and cancels pending Lead callbacks.
+func (a *API) CancelSpace(ctx context.Context, id string) error {
+	return a.h.cancelSpace(context.WithoutCancel(ctx), id)
+}
+
+// CancelSpaceBot stops a single running bot in a space.
+func (a *API) CancelSpaceBot(ctx context.Context, id, botID string) error {
+	return a.h.cancelSpaceBot(context.WithoutCancel(ctx), id, botID)
+}
+
+// RespondSpace answers a permission request raised by a specific bot inside a space.
+func (a *API) RespondSpace(ctx context.Context, id, botID, requestID, optionID string) error {
+	return a.h.respondSpacePermission(context.WithoutCancel(ctx), id, botID, requestID, optionID)
+}
+
+// GetSpaceFiles returns a space's on-disk SOUL.md, MEMORY.md, and ROSTER.md.
+func (a *API) GetSpaceFiles(id string) (SpaceFiles, error) {
+	return a.h.getSpaceFiles(id)
+}
+
+// SaveSpaceFiles saves edits to a space's SOUL.md and MEMORY.md.
+func (a *API) SaveSpaceFiles(id, soul, memory string) (SpaceFiles, error) {
+	return a.h.saveSpaceFiles(id, soul, memory)
+}
+
+// PinSpace pins or unpins a space in the sidebar.
+func (a *API) PinSpace(id string, pinned bool) (Space, error) {
+	sp, ok := a.h.spaces.update(id, func(s *Space) { s.Pinned = pinned })
+	if !ok {
+		return Space{}, errors.New("协作空间不存在")
+	}
+	a.h.pushSpaceMeta(sp)
+	return a.h.decorateSpace(sp), nil
+}
+
+// ArchiveSpace archives or unarchives a space.
+func (a *API) ArchiveSpace(id string, archived bool) (Space, error) {
+	sp, ok := a.h.spaces.update(id, func(s *Space) { s.Archived = archived })
+	if !ok {
+		return Space{}, errors.New("协作空间不存在")
+	}
+	a.h.pushSpaceMeta(sp)
+	return a.h.decorateSpace(sp), nil
+}
+
+// SummarizeSpaceMemory asks the space's Lead Agent to distill recent decisions into MEMORY.md.
+func (a *API) SummarizeSpaceMemory(ctx context.Context, id string) error {
+	return a.h.summarizeSpaceMemory(context.WithoutCancel(ctx), id)
 }
 
 // ListDir lists the subdirectories of path, for the folder picker.

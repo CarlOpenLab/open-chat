@@ -2,8 +2,30 @@
 import { computed, reactive, ref, watch } from "vue";
 import { api, inApp, subscribe } from "./api";
 import { initNotifications, notifyNeedYou, notifyTurnDone } from "./notify";
-import { apply, emptyTranscript, type Transcript } from "./transcript";
-import type { AgentInfo, AgentUpdateProgress, Block, Bootstrap, ConfigOption, LiveState, Meta, Push, Settings } from "./types";
+import {
+  apply,
+  applySpace,
+  emptySpaceTranscript,
+  emptyTranscript,
+  type SpaceTranscript,
+  type Transcript,
+} from "./transcript";
+import type {
+  AgentInfo,
+  AgentUpdateProgress,
+  Block,
+  Bootstrap,
+  ConfigOption,
+  LiveState,
+  Meta,
+  Push,
+  Settings,
+  Space,
+  SpaceInput,
+  SpaceMemberLive,
+} from "./types";
+
+export type NavMode = "chat" | "bot" | "space";
 
 export interface QueuedMessage {
   id: string;
@@ -22,6 +44,11 @@ const idleLive = (): LiveState => ({
 });
 
 const initialStoredCwd = localStorage.getItem("oc.cwd");
+const initialNavMode = ((): NavMode => {
+  const v = localStorage.getItem("oc.navMode");
+  if (v === "bot" || v === "space") return v;
+  return "chat";
+})();
 
 export const store = reactive({
   ready: false,
@@ -29,6 +56,7 @@ export const store = reactive({
   boot: null as Bootstrap | null,
   settings: null as Settings | null,
   agents: [] as AgentInfo[],
+  navMode: initialNavMode as NavMode,
   metas: {} as Record<string, Meta>,
   transcripts: {} as Record<string, Transcript>,
   lives: {} as Record<string, LiveState>,
@@ -39,6 +67,16 @@ export const store = reactive({
   queues: {} as Record<string, QueuedMessage[]>,
   /** The open conversation; null shows the new-conversation screen. */
   activeId: null as string | null,
+  /** Multi-bot collaboration spaces */
+  spaces: {} as Record<string, Space>,
+  activeSpaceId: null as string | null,
+  spaceTranscripts: {} as Record<string, SpaceTranscript>,
+  spaceMembers: {} as Record<string, SpaceMemberLive[]>,
+  spaceDrafts: {} as Record<string, string>,
+  spaceLoading: {} as Record<string, boolean>,
+  spaceOutcome: {} as Record<string, "done" | "unseen" | "error">,
+  spaceDialogOpen: false,
+  spaceDialogEditId: null as string | null,
   /** Working directory currently shown in the UI; "" means no workspace attached. */
   currentCwd: initialStoredCwd ?? "",
   /** Whether the user has an explicit working-directory preference (including ""). */
@@ -108,6 +146,10 @@ export async function setArchived(id: string, archived: boolean) {
   store.metas[id] = await api.archive(id, archived);
 }
 
+watch(
+  () => store.navMode,
+  (v) => localStorage.setItem("oc.navMode", v),
+);
 watch(
   () => store.sidebarCollapsed,
   (v) => localStorage.setItem("oc.sidebar", v ? "0" : "1"),
@@ -279,7 +321,19 @@ watch(
 // -------------------------------------------------------------- selectors
 
 export const activeMeta = computed(() => (store.activeId ? store.metas[store.activeId] ?? null : null));
+export const activeSpace = computed(() => (store.activeSpaceId ? store.spaces[store.activeSpaceId] ?? null : null));
+export const activeSpaceTranscript = computed(() =>
+  store.activeSpaceId ? store.spaceTranscripts[store.activeSpaceId] ?? null : null,
+);
+export const activeSpaceMembers = computed(() =>
+  store.activeSpaceId ? store.spaceMembers[store.activeSpaceId] ?? [] : [],
+);
 export const activeWorkspaceCwd = computed(() => {
+  if (store.navMode === "space") {
+    const sp = activeSpace.value;
+    if (sp) return sp.cwd || sp.dir || "";
+    return "";
+  }
   if (activeMeta.value) return activeMeta.value.cwd || "";
   if (store.cwdInitialized) return store.currentCwd || "";
   return store.currentCwd || store.settings?.recentDirs?.[0] || "";
@@ -289,6 +343,12 @@ export const activeTranscript = computed(() => (store.activeId ? store.transcrip
 
 export const sortedMetas = computed(() =>
   Object.values(store.metas).sort((a, b) => b.updatedAt - a.updatedAt),
+);
+
+export const sortedSpaces = computed(() =>
+  Object.values(store.spaces).sort(
+    (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt,
+  ),
 );
 
 export function agentById(id: string): AgentInfo | undefined {
@@ -398,6 +458,42 @@ function onPush(p: Push) {
     case "term_exit":
       for (const fn of termExitListeners) fn(p.termExit.id, p.termExit.exitCode);
       return;
+    case "space_events": {
+      const tr = store.spaceTranscripts[p.spaceId];
+      if (tr) applySpace(tr, p.events);
+      for (const ev of p.events) {
+        if (ev.type === "bot_run_end") {
+          const reason = String(ev.stopReason ?? "");
+          if (reason === "error" || Boolean(ev.error)) {
+            store.spaceOutcome[p.spaceId] = "error";
+          } else if (reason === "end_turn") {
+            const viewing = store.navMode === "space" && store.activeSpaceId === p.spaceId;
+            store.spaceOutcome[p.spaceId] = viewing ? "done" : "unseen";
+          }
+        }
+      }
+      return;
+    }
+    case "space_meta":
+      store.spaces[p.spaceId] = p.space;
+      if (p.space.status === "running") {
+        delete store.spaceOutcome[p.spaceId];
+      }
+      return;
+    case "space_live":
+      store.spaceMembers[p.spaceId] = p.spaceMembers ?? [];
+      return;
+    case "space_removed":
+      delete store.spaces[p.spaceId];
+      delete store.spaceTranscripts[p.spaceId];
+      delete store.spaceMembers[p.spaceId];
+      delete store.spaceDrafts[p.spaceId];
+      delete store.spaceOutcome[p.spaceId];
+      if (store.activeSpaceId === p.spaceId) {
+        store.activeSpaceId = null;
+        localStorage.removeItem("oc.activeSpace");
+      }
+      return;
   }
 }
 
@@ -409,11 +505,18 @@ async function reload() {
   const metas: Record<string, Meta> = {};
   for (const m of boot.conversations ?? []) metas[m.id] = m;
   store.metas = metas;
+  const spaces: Record<string, Space> = {};
+  for (const sp of boot.spaces ?? []) spaces[sp.id] = sp;
+  store.spaces = spaces;
   // Transcripts may have moved on while the stream was down: reload the open one.
   const open = store.activeId;
   store.transcripts = {};
   if (open && metas[open]) await load(open);
   else store.activeId = null;
+  const openSpace = store.activeSpaceId;
+  store.spaceTranscripts = {};
+  if (openSpace && spaces[openSpace]) await loadSpace(openSpace);
+  else store.activeSpaceId = null;
 }
 
 async function migrateLegacyArchives() {
@@ -463,6 +566,8 @@ export async function init() {
     await migrateLegacyArchives();
     const last = localStorage.getItem("oc.active");
     if (last && store.metas[last]) await select(last);
+    const lastSpace = localStorage.getItem("oc.activeSpace");
+    if (lastSpace && store.spaces[lastSpace]) await selectSpace(lastSpace, false);
     store.ready = true;
     // The agent catalog arrives with the sidecar; probe again once it's warm.
     if (store.agents.length === 0) setTimeout(() => void refreshAgents(), 1500);
@@ -546,6 +651,9 @@ async function load(id: string) {
 
 // --------------------------------------------------------------- actions
 
+let lastChatId: string | null = localStorage.getItem("oc.activeChat") || null;
+let lastBotConvId: string | null = localStorage.getItem("oc.activeBotConv") || null;
+
 export async function select(id: string | null) {
   store.activeId = id;
   if (id) {
@@ -556,16 +664,31 @@ export async function select(id: string | null) {
   }
   if (id && !store.transcripts[id]) await load(id);
   const m = id ? store.metas[id] : null;
-  if (m && !m.botId) {
-    store.currentCwd = m.worktreeRepo || m.cwd || "";
+  if (m) {
+    if (m.botId) {
+      lastBotConvId = m.id;
+      localStorage.setItem("oc.activeBotConv", m.id);
+      if (store.navMode !== "bot") store.navMode = "bot";
+    } else {
+      lastChatId = m.id;
+      localStorage.setItem("oc.activeChat", m.id);
+      if (store.navMode !== "chat") store.navMode = "chat";
+      store.currentCwd = m.worktreeRepo || m.cwd || "";
+    }
   }
 }
 
 export function newConversation() {
+  store.navMode = "chat";
+  lastChatId = null;
+  localStorage.removeItem("oc.activeChat");
   void select(null);
 }
 
 export function newConversationInDir(dir: string, agentId?: string) {
+  store.navMode = "chat";
+  lastChatId = null;
+  localStorage.removeItem("oc.activeChat");
   store.currentCwd = dir;
   if (agentId) store.preferredAgentId = agentId;
   void select(null);
@@ -833,6 +956,7 @@ export async function startBot(botId: string, promptOverride = "") {
   store.transcripts[m.id] = emptyTranscript();
   store.settingsOpen = false;
   store.botsOpen = false;
+  store.navMode = "bot";
   await select(m.id);
   return m;
 }
@@ -843,8 +967,122 @@ export async function openBotChat(botId: string) {
   if (!store.transcripts[m.id]) store.transcripts[m.id] = emptyTranscript();
   store.settingsOpen = false;
   store.botsOpen = false;
+  store.navMode = "bot";
   await select(m.id);
   return m;
+}
+
+// --------------------------------------------------------------- navigation & spaces
+
+export function setNavMode(mode: NavMode) {
+  store.navMode = mode;
+  if (mode === "space") {
+    if (store.activeSpaceId && store.spaceOutcome[store.activeSpaceId] === "unseen") {
+      store.spaceOutcome[store.activeSpaceId] = "done";
+    }
+    if (!store.activeSpaceId) {
+      const first = sortedSpaces.value.find((s) => !s.archived);
+      if (first) void selectSpace(first.id, false);
+    }
+    return;
+  }
+  const cur = store.activeId ? store.metas[store.activeId] : null;
+  if (mode === "chat") {
+    if (!cur || cur.botId) {
+      const target =
+        lastChatId && store.metas[lastChatId] && !store.metas[lastChatId].botId && !store.metas[lastChatId].archived
+          ? lastChatId
+          : null;
+      void select(target);
+    }
+  } else if (mode === "bot") {
+    if (!cur || !cur.botId) {
+      const target =
+        lastBotConvId &&
+        store.metas[lastBotConvId] &&
+        Boolean(store.metas[lastBotConvId].botId) &&
+        !store.metas[lastBotConvId].archived
+          ? lastBotConvId
+          : null;
+      void select(target);
+    }
+  }
+}
+
+export function openSpaceDialog(editId: string | null = null) {
+  store.spaceDialogEditId = editId;
+  store.spaceDialogOpen = true;
+}
+
+async function loadSpace(id: string) {
+  if (store.spaceLoading[id]) return;
+  store.spaceLoading[id] = true;
+  try {
+    const detail = await api.openSpace(id);
+    const tr = emptySpaceTranscript();
+    applySpace(tr, detail.events ?? []);
+    store.spaceTranscripts[id] = tr;
+    store.spaceMembers[id] = detail.members ?? [];
+    store.spaces[id] = detail.space;
+  } finally {
+    store.spaceLoading[id] = false;
+  }
+}
+
+export async function selectSpace(id: string | null, switchMode = true) {
+  if (switchMode && id) store.navMode = "space";
+  store.activeSpaceId = id;
+  if (id) {
+    localStorage.setItem("oc.activeSpace", id);
+    if (store.spaceOutcome[id] === "unseen") store.spaceOutcome[id] = "done";
+  } else {
+    localStorage.removeItem("oc.activeSpace");
+  }
+  if (id && !store.spaceTranscripts[id]) await loadSpace(id);
+}
+
+export async function createSpace(input: SpaceInput) {
+  const sp = await api.createSpace(input);
+  store.spaces[sp.id] = sp;
+  store.spaceTranscripts[sp.id] = emptySpaceTranscript();
+  await selectSpace(sp.id, true);
+  await loadSpace(sp.id);
+  return sp;
+}
+
+export async function updateSpace(id: string, input: SpaceInput) {
+  const sp = await api.updateSpace(id, input);
+  store.spaces[sp.id] = sp;
+  return sp;
+}
+
+export async function deleteSpace(id: string) {
+  await api.deleteSpace(id);
+  delete store.spaces[id];
+  delete store.spaceTranscripts[id];
+  delete store.spaceMembers[id];
+  if (store.activeSpaceId === id) {
+    await selectSpace(null, false);
+  }
+}
+
+export async function sendSpace(id: string, blocks: Block[]) {
+  store.spaceDrafts[id] = "";
+  await api.sendSpace(id, blocks);
+}
+
+export const cancelSpace = (id: string) => api.cancelSpace(id);
+export const cancelSpaceBot = (id: string, botId: string) => api.cancelSpaceBot(id, botId);
+export const respondSpace = (id: string, botId: string, requestId: string, optionId: string) =>
+  api.respondSpace(id, botId, requestId, optionId);
+export const summarizeSpaceMemory = (id: string) => api.summarizeSpaceMemory(id);
+
+export async function pinSpace(id: string, pinned: boolean) {
+  store.spaces[id] = await api.pinSpace(id, pinned);
+}
+
+export async function archiveSpace(id: string, archived: boolean) {
+  store.spaces[id] = await api.archiveSpace(id, archived);
 }
 
 export async function saveSettings(patch: Partial<Settings>) {
