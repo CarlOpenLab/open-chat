@@ -215,7 +215,7 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	if !strings.Contains(p1, "<space-context>") || !strings.Contains(p1, "# 群规 v1") || !strings.Contains(p1, "<dispatch>") {
 		t.Fatalf("fresh prompt missing full context:\n%s", p1)
 	}
-	if !strings.Contains(p1, "不确定就问") {
+	if !strings.Contains(p1, "严禁替用户做决定") {
 		t.Fatalf("fresh leader prompt missing ask-don't-do rule:\n%s", p1)
 	}
 
@@ -253,7 +253,7 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	msStale := ms
 	msStale.RulesHash = ""
 	p4 := buildSpaceMemberPrompt(sp, lead, sf, bf, msStale, h1, false, "", "lead", "安排测试")
-	if !strings.Contains(p4, "协作与记忆规则已更新") || !strings.Contains(p4, "不确定就问") {
+	if !strings.Contains(p4, "协作与记忆规则已更新") || !strings.Contains(p4, "严禁替用户做决定") {
 		t.Fatalf("stale rules hash should re-inject rules:\n%s", p4)
 	}
 }
