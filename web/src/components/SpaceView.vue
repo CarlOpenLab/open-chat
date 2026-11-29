@@ -504,42 +504,22 @@ function onRailItemSelect(id: string | number) {
 }
 
 const scrollerItems = computed<MessageScrollerItem[]>(() => {
+  // Rail follows the chat page: one tick per user message ("我的消息") only.
+  // The scroll-spy selector below matches the data-rail-item marker so bot
+  // runs (which keep data-message-id for dispatch jump-to-reply) stay out.
   const out: MessageScrollerItem[] = [];
   for (const it of items.value) {
-    if (it.kind === "user") {
-      const raw = userText(it.blocks).replace(/\s+/g, " ").trim();
-      const snippet = raw ? (raw.length > 34 ? `${raw.slice(0, 34)}…` : raw) : "[图片消息]";
-      const mentionHint = it.mentions?.length
-        ? it.mentions.map((m) => `@${m.botName}`).join(" ")
-        : timeOnlyText(it.t);
-      out.push({
-        id: it.id,
-        title: `你：${snippet}`,
-        description: mentionHint || undefined,
-      });
-    } else if (it.kind === "bot_run") {
-      const roleTag = it.isLead ? "（超管）" : "";
-      const src = sourceLabel(it);
-      const pingMe = mentionsMe(it) ? "[@你] " : "";
-      const reply = spaceBotAnswerText(it).replace(/\s+/g, " ").trim();
-      const taskText = it.task?.replace(/\s+/g, " ").trim();
-      const desc = reply
-        ? reply.length > 52
-          ? `${reply.slice(0, 52)}…`
-          : reply
-        : isRunStreaming(it)
-          ? "执行中…"
-          : taskText
-            ? taskText.length > 52
-              ? `${taskText.slice(0, 52)}…`
-              : taskText
-            : undefined;
-      out.push({
-        id: it.id,
-        title: `${pingMe}${it.botName}${roleTag}${src ? ` · ${src}` : ""}`,
-        description: desc,
-      });
-    }
+    if (it.kind !== "user") continue;
+    const raw = userText(it.blocks).replace(/\s+/g, " ").trim();
+    const snippet = raw ? (raw.length > 34 ? `${raw.slice(0, 34)}…` : raw) : "[图片消息]";
+    const mentionHint = it.mentions?.length
+      ? it.mentions.map((m) => `@${m.botName}`).join(" ")
+      : timeOnlyText(it.t);
+    out.push({
+      id: it.id,
+      title: `你：${snippet}`,
+      description: mentionHint || undefined,
+    });
   }
   return out;
 });
@@ -1005,7 +985,7 @@ async function confirmDelete() {
           :busy="anyRunning"
           :navigation="scrollerItems.length > 1 ? 'rail' : undefined"
           :items="scrollerItems"
-          item-selector="[data-message-id]"
+          item-selector="[data-message-id][data-rail-item]"
           :back-to-bottom="canScroll"
           @update:follow="onFollowUpdate"
           @rail-item-select="onRailItemSelect"
@@ -1048,6 +1028,7 @@ async function confirmDelete() {
               <div
                 v-else-if="item.kind === 'user'"
                 :data-message-id="item.id"
+                data-rail-item
                 class="mine group/msg pt-2 pb-1 animate-oc-bubble-in"
               >
                 <Bubble
@@ -1226,9 +1207,14 @@ async function confirmDelete() {
                           <Tooltip
                             v-for="(d, di) in seg.dispatches"
                             :key="d.runId || di"
-                            :title="`${d.task}${dispatchWorkerRun(d.runId) ? '（点击跳转至回复）' : ''}`"
                             :mouse-enter-delay="0.25"
+                            :styles="{ container: { maxWidth: '440px' } }"
                           >
+                            <template #title>
+                              <div class="max-h-[240px] overflow-y-auto whitespace-pre-wrap break-words leading-relaxed">
+                                {{ d.task }}{{ dispatchWorkerRun(d.runId) ? "（点击跳转至回复）" : "" }}
+                              </div>
+                            </template>
                             <button
                               type="button"
                               class="inline-flex items-center gap-1.5 h-[26px] pl-1 pr-2 rounded-full border border-solid border-line bg-surface/80 text-[12px] text-ink-2 transition-colors duration-130"
