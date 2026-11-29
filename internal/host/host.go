@@ -115,7 +115,6 @@ func New(opts Options) (*Host, error) {
 		botRuns:       map[string]botRunState{},
 		botStarted:    time.Now(),
 	}
-	h.startBotScheduler()
 	// Resolve the login environment and warm the sidecar up in the
 	// background, so the first conversation doesn't wait for either.
 	go func() {
@@ -126,7 +125,6 @@ func New(opts Options) (*Host, error) {
 
 // Close stops the agents, terminals and writes everything pending to disk.
 func (h *Host) Close() {
-	h.stopBotScheduler()
 	h.closeFileServer()
 	h.closeAllTerms()
 	h.scMu.Lock()

@@ -12,17 +12,14 @@ import {
   SyncOutlined,
   UploadOutlined,
 } from "@antdv-next/icons";
-import { Icon } from "@iconify/vue";
-import { App, Button, Input, Modal, Popover, Select, Switch, Tooltip, message } from "antdv-next";
+import { App, Button, Input, Modal, Popover, Select, Tooltip, message } from "antdv-next";
 import { computed, ref, watch } from "vue";
 import { api, inApp } from "../api";
 import { getBotPreset, makeBotAvatar, randomBotAvatar, resolveBotAvatar } from "../botAvatar";
-import { describeSchedule } from "../botSchedule";
 import { openBotChat, probeModels, refreshAgents, saveSettings, select, store } from "../store";
 import type { Bot, BotFiles, ConfigSelectOption, Meta } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotAvatarPicker from "./BotAvatarPicker.vue";
-import BotSchedulePicker from "./BotSchedulePicker.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 
 const props = defineProps<{
@@ -173,23 +170,6 @@ const draftAvatarSummary = computed(() => {
   return preset ? `${preset.name.zh} · ${preset.desc.zh}` : "Aora Bot 角色";
 });
 
-const scheduleEnabled = computed<boolean>({
-  get: () => Boolean(draft.value?.enabled && draft.value?.schedule?.trim()),
-  set: (v: boolean) => {
-    if (!draft.value) return;
-    if (v) {
-      draft.value.enabled = true;
-      if (!draft.value.schedule?.trim()) draft.value.schedule = "0 9 * * *";
-    } else {
-      draft.value.schedule = "";
-    }
-  },
-});
-
-const scheduleSummary = computed(() => {
-  if (!scheduleEnabled.value || !draft.value?.schedule) return "未开启";
-  return describeSchedule(draft.value.schedule);
-});
 
 function rollAvatar() {
   if (!draft.value) return;
@@ -609,14 +589,6 @@ async function revealBotDir() {
                 <span class="text-[12.5px] truncate" :class="selectedId === b.id ? 'fw-600 text-ink' : 'fw-530'">
                   {{ b.name }}
                 </span>
-                <Icon
-                  v-if="b.enabled && b.schedule"
-                  icon="lucide:clock"
-                  :width="10.5"
-                  :height="10.5"
-                  class="text-ok flex-none"
-                  title="已开启定时巡检"
-                />
               </div>
               <div class="text-[10.5px] text-ink-3 truncate mt-[1px]">{{ b.description || botAgentName(b.agentId) }}</div>
             </div>
@@ -652,7 +624,7 @@ async function revealBotDir() {
               </button>
               <div class="min-w-0">
                 <div class="text-[14px] font-semibold text-ink leading-tight">新建 Bot</div>
-                <div class="text-[11px] text-ink-3 mt-[1px]">定制专属角色、默认 Agent、人设与定时巡检</div>
+                <div class="text-[11px] text-ink-3 mt-[1px]">定制专属角色、默认 Agent 与人设</div>
               </div>
             </template>
             <template v-else-if="draft">
@@ -912,44 +884,6 @@ async function revealBotDir() {
             </template>
           </div>
 
-          <!-- Disclosure 1: Scheduled Patrol (BotSchedulePicker) -->
-          <details class="oc-disclosure rounded-[12px] border border-solid border-line bg-hover/30 px-4 py-3">
-            <summary class="text-[12px] text-ink-2">
-              <DownOutlined class="oc-disclosure-chevron text-[10px] text-ink-3 flex-none" />
-              <span class="fw-580 text-ink">定时巡检</span>
-              <span
-                class="text-[11px] ml-1.5 truncate"
-                :class="scheduleEnabled ? 'text-ok fw-530' : 'text-ink-3'"
-              >
-                {{ scheduleSummary }}
-              </span>
-            </summary>
-
-            <div class="pt-3 mt-2.5 border-0 border-t border-solid border-line flex flex-col gap-3">
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <div class="text-[12px] fw-540 text-ink">启用定时触发</div>
-                  <div class="text-[11px] text-ink-3">按设定周期自动唤醒该 Bot 并执行巡检提示词</div>
-                </div>
-                <Switch v-model:checked="scheduleEnabled" size="small" />
-              </div>
-
-              <template v-if="scheduleEnabled">
-                <BotSchedulePicker
-                  :value="draft.schedule || '0 9 * * *'"
-                  @update:value="(v: string) => { if (draft) draft.schedule = v; }"
-                />
-                <div class="flex flex-col gap-1">
-                  <label class="text-[11.5px] fw-550 text-ink-2">定时触发提示词</label>
-                  <Input.TextArea
-                    v-model:value="draft.prompt"
-                    :auto-size="{ minRows: 2, maxRows: 4 }"
-                    placeholder="每次定时唤醒时发给 Bot 的指令，如：检查仓库最近的 PR 并总结风险"
-                  />
-                </div>
-              </template>
-            </div>
-          </details>
 
           <!-- Disclosure 2: Advanced Settings (Model + Permission) -->
           <details class="oc-disclosure rounded-[12px] border border-solid border-line bg-hover/30 px-4 py-3">

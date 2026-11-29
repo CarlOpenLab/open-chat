@@ -12,7 +12,7 @@ import { Actions, ActionsCopy, Bubble, Sender } from "@antdv-next/x";
 import type { ItemType as ActionItemType, SenderRef } from "@antdv-next/x";
 import type { SlotConfigType } from "@antdv-next/x/dist/sender/interface";
 import { MessageScroller } from "@antdv-next/x-pro";
-import type { MessageScrollerRef } from "@antdv-next/x-pro";
+import type { MessageScrollerItem, MessageScrollerRef } from "@antdv-next/x-pro";
 import { Icon } from "@iconify/vue";
 import { Dropdown, Image, Modal, Tooltip, message } from "antdv-next";
 import { computed, h, nextTick, ref, watch } from "vue";
@@ -466,6 +466,84 @@ function onPasteFile(files: FileList) {
   void onImageFiles(files);
 }
 
+let jumpLockUntil = 0;
+
+function onFollowUpdate(next: boolean) {
+  if (next && performance.now() < jumpLockUntil) return;
+  following.value = next;
+}
+
+function scrollToItemStart(itemId: string | number, smooth = true) {
+  const vp = scroller.value?.viewportElement;
+  const content = scroller.value?.contentElement;
+  if (!vp || !content) return;
+  const id = String(itemId);
+  const el = Array.from(content.querySelectorAll<HTMLElement>("[data-message-id]")).find(
+    (node) => node.getAttribute("data-message-id") === id,
+  );
+  if (!el) return;
+  const vpRect = vp.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  const maxTop = Math.max(0, vp.scrollHeight - vp.clientHeight);
+  const targetTop = Math.min(maxTop, Math.max(0, vp.scrollTop + elRect.top - vpRect.top - 16));
+  const atBottom = maxTop - targetTop <= 56;
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  const behavior: ScrollBehavior = smooth && !reducedMotion ? "smooth" : "auto";
+
+  if (!atBottom) {
+    jumpLockUntil = performance.now() + (behavior === "smooth" ? 400 : 100);
+    following.value = false;
+  } else {
+    jumpLockUntil = 0;
+  }
+
+  vp.scrollTo({ top: targetTop, behavior });
+}
+
+function onRailItemSelect(id: string | number) {
+  void nextTick(() => scrollToItemStart(id, true));
+}
+
+const scrollerItems = computed<MessageScrollerItem[]>(() => {
+  const out: MessageScrollerItem[] = [];
+  for (const it of items.value) {
+    if (it.kind === "user") {
+      const raw = userText(it.blocks).replace(/\s+/g, " ").trim();
+      const snippet = raw ? (raw.length > 34 ? `${raw.slice(0, 34)}…` : raw) : "[图片消息]";
+      const mentionHint = it.mentions?.length
+        ? it.mentions.map((m) => `@${m.botName}`).join(" ")
+        : timeOnlyText(it.t);
+      out.push({
+        id: it.id,
+        title: `你：${snippet}`,
+        description: mentionHint || undefined,
+      });
+    } else if (it.kind === "bot_run") {
+      const roleTag = it.isLead ? "（超管）" : "";
+      const src = sourceLabel(it);
+      const reply = spaceBotAnswerText(it).replace(/\s+/g, " ").trim();
+      const taskText = it.task?.replace(/\s+/g, " ").trim();
+      const desc = reply
+        ? reply.length > 52
+          ? `${reply.slice(0, 52)}…`
+          : reply
+        : isRunStreaming(it)
+          ? "执行中…"
+          : taskText
+            ? taskText.length > 52
+              ? `${taskText.slice(0, 52)}…`
+              : taskText
+            : undefined;
+      out.push({
+        id: it.id,
+        title: `${it.botName}${roleTag}${src ? ` · ${src}` : ""}`,
+        description: desc,
+      });
+    }
+  }
+  return out;
+});
+
 function updateScrollable() {
   const vp = scroller.value?.viewportElement;
   if (!vp) {
@@ -904,8 +982,12 @@ async function confirmDelete() {
           :follow="following"
           class="flex-1 min-h-0"
           :busy="anyRunning"
+          :navigation="scrollerItems.length > 1 ? 'rail' : undefined"
+          :items="scrollerItems"
+          item-selector="[data-message-id]"
           :back-to-bottom="canScroll"
-          @update:follow="(v) => (following = v)"
+          @update:follow="onFollowUpdate"
+          @rail-item-select="onRailItemSelect"
           @scroll="updateScrollable"
         >
           <div class="max-w-[960px] mx-auto w-full px-3 pt-3 pb-4 min-h-full flex flex-col">
@@ -944,6 +1026,7 @@ async function confirmDelete() {
               <!-- Right-Aligned User Message Bubble (@antdv-next/x Bubble) -->
               <div
                 v-else-if="item.kind === 'user'"
+                :data-message-id="item.id"
                 class="mine group/msg pt-2 pb-1 animate-oc-bubble-in"
               >
                 <Bubble
@@ -999,6 +1082,7 @@ async function confirmDelete() {
               <!-- Left-Aligned Bot Message Bubble (@antdv-next/x Bubble) -->
               <div
                 v-else-if="item.kind === 'bot_run'"
+                :data-message-id="item.id"
                 class="group/msg min-w-0 pt-2 pb-1 animate-oc-bubble-in"
               >
                 <Bubble

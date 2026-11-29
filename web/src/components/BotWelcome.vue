@@ -3,7 +3,6 @@ import { MenuUnfoldOutlined } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
 import { Tooltip, message } from "antdv-next";
 import { computed } from "vue";
-import { describeSchedule } from "../botSchedule";
 import { isMac, openBotChat, openBots, store } from "../store";
 import type { Bot, ConfigSelectOption } from "../types";
 import BotAvatar from "./BotAvatar.vue";
@@ -151,13 +150,6 @@ async function chatWith(botId: string) {
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 min-w-0">
                   <span class="text-[13.5px] fw-600 text-ink truncate">{{ b.name }}</span>
-                  <span
-                    v-if="b.enabled && b.schedule"
-                    class="inline-flex items-center gap-1 px-1.5 h-[17px] rounded-[4px] bg-ok-soft text-ok text-[10px] fw-530 flex-none"
-                  >
-                    <Icon icon="lucide:clock" :width="9.5" :height="9.5" />
-                    <span>{{ describeSchedule(b.schedule) }}</span>
-                  </span>
                 </div>
 
                 <div class="flex items-center gap-1.5 mt-0.5 text-[11.5px] text-ink-3 min-w-0">

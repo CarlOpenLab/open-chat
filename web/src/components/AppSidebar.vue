@@ -1250,10 +1250,6 @@ function toggleArchivedSpaceSessions(spaceId: string) {
   expandedArchivedSessionSpaces.value = next;
 }
 
-async function onSpaceRowClick(sp: Space) {
-  if (!expandedSpaceIds.value.has(sp.id)) toggleSpaceRow(sp.id);
-  await selectSpace(sp.id);
-}
 
 watch(
   () => store.activeSpaceId,
@@ -1638,8 +1634,8 @@ async function confirmDeleteSpaceSession() {
               </div>
               <div class="flex-1 min-w-0">
                 <div class="truncate leading-tight" :class="isBotExpanded(b.id) ? 'text-ink' : ''">{{ b.name }}</div>
-                <div v-if="b.description || b.schedule" class="text-[10.5px] fw-400 text-ink-3 truncate mt-[1px]">
-                  {{ b.description || (b.enabled && b.schedule ? `定时：${b.schedule}` : '') }}
+                <div v-if="b.description" class="text-[10.5px] fw-400 text-ink-3 truncate mt-[1px]">
+                  {{ b.description }}
                 </div>
               </div>
               <div class="relative flex-none h-[22px] min-w-[22px] inline-flex items-center justify-end">
@@ -1775,7 +1771,7 @@ async function confirmDeleteSpaceSession() {
       <div class="flex-1 min-h-0 overflow-y-auto px-2 pb-[10px]">
         <div v-if="filteredSpaces.length > 0" class="flex flex-col gap-1.5">
           <div v-for="sp in filteredSpaces" :key="sp.id" class="flex flex-col gap-[2px]">
-            <!-- Space Group Header: Stacked Bot Avatars + Name -->
+            <!-- Space Group Header: Stacked Bot Avatars + Name (full row toggles collapse) -->
             <div
               role="button"
               tabindex="0"
@@ -1785,14 +1781,11 @@ async function confirmDeleteSpaceSession() {
                   ? 'bg-hover/90 text-ink'
                   : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'
               "
-              @click="onSpaceRowClick(sp)"
-              @keydown.enter.prevent="onSpaceRowClick(sp)"
+              :aria-expanded="isSpaceExpanded(sp.id)"
+              @click="toggleSpaceRow(sp.id)"
+              @keydown.enter.prevent="toggleSpaceRow(sp.id)"
             >
-              <span
-                class="w-[14px] h-[14px] inline-grid place-items-center text-ink-3 flex-none cursor-pointer hover:text-ink"
-                title="展开/收起会话列表"
-                @click.stop="toggleSpaceRow(sp.id)"
-              >
+              <span class="w-[14px] h-[14px] inline-grid place-items-center text-ink-3 flex-none">
                 <Icon
                   icon="lucide:chevron-down"
                   :width="11"
