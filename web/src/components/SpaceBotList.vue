@@ -50,6 +50,17 @@ const inspectMember = computed<SpaceMemberLive | null>(() =>
     : null,
 );
 
+// The dialog is owned by the user's click (inspectBotId), not by the derived
+// live row: keep the last known member so roster/live-list churn (pushes
+// rebuild that list several times per second while a bot runs) can neither
+// close the modal nor blank its body mid-stream.
+const inspectMemberStable = ref<SpaceMemberLive | null>(null);
+watch(inspectMember, (m) => {
+  if (m) inspectMemberStable.value = m;
+  else if (!inspectBotId.value) inspectMemberStable.value = null;
+});
+const inspectDisplay = computed<SpaceMemberLive | null>(() => inspectMember.value ?? inspectMemberStable.value);
+
 type BotRunItem = Extract<SpaceItem, { kind: "bot_run" }>;
 
 interface InspectTurn {
@@ -66,9 +77,9 @@ function runsOfBot(botId: string): BotRunItem[] {
 }
 
 const inspectTurns = computed<InspectTurn[]>(() => {
-  if (!inspectMember.value) return [];
+  if (!inspectDisplay.value) return [];
   const all = activeSpaceTranscript.value?.items ?? [];
-  const botId = inspectMember.value.botId;
+  const botId = inspectDisplay.value.botId;
   const out: InspectTurn[] = [];
 
   for (let i = 0; i < all.length; i++) {
@@ -523,7 +534,7 @@ async function onStopAll() {
 
     <!-- Floating Chat-Style Bot Execution Detail Dialog (All Turns + Reasoning Chain + Tool Calls) -->
     <Modal
-      :open="Boolean(inspectMember)"
+      :open="Boolean(inspectBotId)"
       :width="740"
       :footer="null"
       :closable="false"
@@ -531,25 +542,25 @@ async function onStopAll() {
       centered
       @cancel="inspectBotId = null"
     >
-      <div v-if="inspectMember" class="flex flex-col h-[min(82dvh,680px)] min-h-[420px] bg-modal overflow-hidden">
+      <div v-if="inspectDisplay" class="flex flex-col h-[min(82dvh,680px)] min-h-[420px] bg-modal overflow-hidden">
         <!-- Modal Header -->
         <header class="flex-none px-5 py-3 border-0 border-b border-solid border-line flex items-center justify-between gap-3">
           <div class="flex items-center gap-2.5 min-w-0">
             <div class="w-[34px] h-[34px] rounded-[9px] bg-hover border border-solid border-line grid place-items-center flex-none">
               <BotAvatar
-                :avatar="avatarOf(inspectMember.botId)"
-                :name="inspectMember.botName"
+                :avatar="avatarOf(inspectDisplay.botId)"
+                :name="inspectDisplay.botName"
                 :size="28"
-                :state="stateForLiveStatus(inspectMember.status, (inspectMember.pending ?? 0) > 0)"
+                :state="stateForLiveStatus(inspectDisplay.status, (inspectDisplay.pending ?? 0) > 0)"
                 :animated="inspectStreaming"
                 :halo="false"
               />
             </div>
             <div class="min-w-0">
               <div class="flex items-center gap-1.5">
-                <span class="text-[14px] fw-600 text-ink truncate">{{ inspectMember.botName }}</span>
+                <span class="text-[14px] fw-600 text-ink truncate">{{ inspectDisplay.botName }}</span>
                 <span
-                  v-if="inspectMember.isLead"
+                  v-if="inspectDisplay.isLead"
                   class="px-1.5 h-[16px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600 inline-flex items-center flex-none"
                 >
                   超管
@@ -562,10 +573,10 @@ async function onStopAll() {
                 </span>
                 <span
                   class="inline-flex items-center gap-1 text-[11px] fw-530 ml-1"
-                  :class="statusTone(inspectMember)"
+                  :class="statusTone(inspectDisplay)"
                 >
-                  <i class="w-[5.5px] h-[5.5px] rounded-full" :class="presenceDotClass(inspectMember)" />
-                  <span>{{ statusText(inspectMember) }}</span>
+                  <i class="w-[5.5px] h-[5.5px] rounded-full" :class="presenceDotClass(inspectDisplay)" />
+                  <span>{{ statusText(inspectDisplay) }}</span>
                 </span>
                 <span v-if="inspectTurns.length > 0" class="text-[10.5px] font-mono text-ink-3 ml-1">
                   · {{ inspectTurns.length }} 条记录
@@ -573,25 +584,25 @@ async function onStopAll() {
               </div>
               <div class="flex items-center gap-1.5 mt-0.5 text-[11px] text-ink-3">
                 <ProviderIcon
-                  v-if="inspectMember.agentId"
-                  :id="inspectMember.agentId"
-                  :name="providerNameOf(inspectMember)"
+                  v-if="inspectDisplay.agentId"
+                  :id="inspectDisplay.agentId"
+                  :name="providerNameOf(inspectDisplay)"
                   :size="11.5"
                   class="flex-none opacity-85"
                 />
-                <span class="text-ink-2">{{ providerNameOf(inspectMember) }}</span>
+                <span class="text-ink-2">{{ providerNameOf(inspectDisplay) }}</span>
                 <span class="opacity-45">·</span>
-                <span class="font-mono text-[10.5px]">{{ modelLabelOf(inspectMember) }}</span>
+                <span class="font-mono text-[10.5px]">{{ modelLabelOf(inspectDisplay) }}</span>
               </div>
             </div>
           </div>
 
           <div class="flex items-center gap-1.5 flex-none">
             <button
-              v-if="canStop(inspectMember)"
+              v-if="canStop(inspectDisplay)"
               type="button"
               class="inline-flex items-center gap-1 h-[26px] px-2.5 rounded-[7px] border border-solid border-err/30 bg-err-soft text-err text-[11.5px] fw-560 cursor-pointer transition-opacity hover:opacity-85"
-              @click="onStopBot(inspectMember.botId, inspectMember.botName)"
+              @click="onStopBot(inspectDisplay.botId, inspectDisplay.botName)"
             >
               <Icon icon="lucide:square" :width="9" :height="9" />
               <span>停止</span>
@@ -610,7 +621,7 @@ async function onStopAll() {
         <!-- Chat-Style Scrollable History of All Turns for this Bot -->
         <MessageScroller
           ref="inspectScroller"
-          :key="`${space.id}:${sessionId}:${inspectMember.botId}`"
+          :key="`${space.id}:${sessionId}:${inspectDisplay.botId}`"
           :follow="inspectFollowing"
           class="flex-1 min-h-0"
           :busy="inspectStreaming"
@@ -673,8 +684,8 @@ async function onStopAll() {
                   >
                     <template #avatar>
                       <BotAvatar
-                        :avatar="avatarOf(inspectMember.botId)"
-                        :name="inspectMember.botName"
+                        :avatar="avatarOf(inspectDisplay.botId)"
+                        :name="inspectDisplay.botName"
                         :size="32"
                         :state="
                           !turn.run.end
@@ -691,7 +702,7 @@ async function onStopAll() {
 
                     <template #header>
                       <div class="flex items-center gap-1.5 flex-wrap min-h-8 leading-none">
-                        <span class="text-[12.5px] fw-580 text-ink-2">{{ inspectMember.botName }}</span>
+                        <span class="text-[12.5px] fw-580 text-ink-2">{{ inspectDisplay.botName }}</span>
                         <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(turn.run.startedAt) }}</span>
                         <span v-if="!turn.run.end" class="inline-flex items-center gap-1 text-[11px] text-ok fw-530">
                           <span class="w-[5px] h-[5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
