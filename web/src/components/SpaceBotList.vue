@@ -1,22 +1,22 @@
 <script setup lang="ts">
 import { Icon } from "@iconify/vue";
 import { Tooltip, message } from "antdv-next";
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { stateForLiveStatus } from "../botAvatar";
 import {
   LEADER_BOT_ID,
   activeSpace,
   activeSpaceMembersLive,
-  activeSpaceTranscript,
   botById,
   cancelSpaceBot,
   cancelSpaceSession,
   openSpaceDialog,
+  probeModels,
   store,
 } from "../store";
-import { stripSpaceDispatchBlocks, type SpaceItem } from "../transcript";
-import type { SpaceMemberLive } from "../types";
+import type { ConfigSelectOption, SpaceMemberLive } from "../types";
 import BotAvatar from "./BotAvatar.vue";
+import ProviderIcon from "./ProviderIcon.vue";
 
 const space = computed(() => activeSpace.value);
 const sessionId = computed(() => store.activeSpaceSessionId);
@@ -27,14 +27,64 @@ const runningCount = computed(
   () => activeSpaceMembersLive.value.filter((m) => m.status === "running" || m.status === "connecting").length,
 );
 
+// Lazily probe model metadata for member agents that have not been cached yet,
+// so default model names render cleanly even before a session connects.
+watch(
+  () => [space.value?.id, activeSpaceMembersLive.value.map((m) => m.agentId).join(",")],
+  () => {
+    const seen = new Set<string>();
+    for (const m of activeSpaceMembersLive.value) {
+      if (!m.agentId || seen.has(m.agentId)) continue;
+      seen.add(m.agentId);
+      if (!store.cachedModels[m.agentId] && !store.probingModels[m.agentId]) {
+        void probeModels(m.agentId, space.value?.cwd || "");
+      }
+    }
+  },
+  { immediate: true },
+);
+
 function avatarOf(botId: string): string {
   if (botId === LEADER_BOT_ID) return space.value?.leaderAvatar || "";
   return botById(botId)?.avatar || "";
 }
 
-function specialtyOf(m: SpaceMemberLive): string {
-  if (m.botId === LEADER_BOT_ID) return "统筹拆解与记忆维护";
-  return botById(m.botId)?.description || m.agentName || "";
+function providerNameOf(m: SpaceMemberLive): string {
+  if (m.agentName) return m.agentName;
+  if (!m.agentId) return "";
+  return store.agents.find((a) => a.id === m.agentId)?.name || m.agentId;
+}
+
+function findModelDisplayName(agentId: string, value: string): string {
+  const cfg = store.cachedModels[agentId];
+  if (!cfg?.options?.length) return value;
+  for (const item of cfg.options) {
+    if ("options" in item && Array.isArray(item.options)) {
+      for (const opt of item.options as ConfigSelectOption[]) {
+        if (opt.value === value) return opt.name || opt.value;
+      }
+    } else {
+      const opt = item as ConfigSelectOption;
+      if (opt.value === value) return opt.name || opt.value;
+    }
+  }
+  return value;
+}
+
+function modelLabelOf(m: SpaceMemberLive): string {
+  const configured =
+    m.botId === LEADER_BOT_ID
+      ? space.value?.leaderModelValue || ""
+      : botById(m.botId)?.modelValue || "";
+  const raw = m.model || configured;
+  if (raw) {
+    return m.agentId ? findModelDisplayName(m.agentId, raw) : raw;
+  }
+  const cachedCur = m.agentId ? store.cachedModels[m.agentId]?.currentValue : undefined;
+  if (typeof cachedCur === "string" && cachedCur) {
+    return findModelDisplayName(m.agentId, cachedCur);
+  }
+  return "默认模型";
 }
 
 function presenceDotClass(m: SpaceMemberLive): string {
@@ -68,23 +118,6 @@ function statusTone(m: SpaceMemberLive): string {
   return "text-ink-3";
 }
 
-// 当前正在执行的任务摘要：dispatch 有 task 字段，lead/mention 回退取首个文本段。
-function currentTask(m: SpaceMemberLive): string {
-  if (m.status !== "running" || !m.activeRunId) return "";
-  const run = (activeSpaceTranscript.value?.items ?? []).find(
-    (it): it is Extract<SpaceItem, { kind: "bot_run" }> => it.kind === "bot_run" && it.id === m.activeRunId,
-  );
-  if (!run) return "";
-  const task = run.task?.trim();
-  if (task) return task;
-  for (const seg of run.segments) {
-    if (seg.kind === "text" && seg.text.trim()) {
-      return stripSpaceDispatchBlocks(seg.text).replace(/\s+/g, " ");
-    }
-  }
-  return "";
-}
-
 function canStop(m: SpaceMemberLive): boolean {
   return m.status === "running" || m.status === "connecting" || (m.queued ?? 0) > 0;
 }
@@ -108,7 +141,6 @@ async function onStopAll() {
     message.error(e instanceof Error ? e.message : String(e));
   }
 }
-
 </script>
 
 <template>
@@ -173,14 +205,21 @@ async function onStopAll() {
             <div class="flex items-center gap-1.5 mt-0.5 text-[11px] leading-[15px] min-w-0">
               <span :class="statusTone(leadMember)" class="flex-none fw-520">{{ statusText(leadMember) }}</span>
               <span v-if="(leadMember.queued ?? 0) > 0" class="text-ink-3 flex-none">· 排队 {{ leadMember.queued }}</span>
-              <span v-else-if="leadMember.agentName" class="text-ink-3 truncate">· {{ leadMember.agentName }}</span>
             </div>
             <div
-              v-if="currentTask(leadMember)"
-              class="mt-1.5 px-2 py-1 rounded-[6px] bg-hover/80 text-[11px] leading-[15px] text-ink-2 line-clamp-2"
-              :title="currentTask(leadMember)"
+              class="flex items-center gap-1.5 mt-1 text-[11px] leading-[15px] text-ink-3 min-w-0"
+              :title="`${providerNameOf(leadMember)} · ${modelLabelOf(leadMember)}`"
             >
-              {{ currentTask(leadMember) }}
+              <ProviderIcon
+                v-if="leadMember.agentId"
+                :id="leadMember.agentId"
+                :name="providerNameOf(leadMember)"
+                :size="12"
+                class="flex-none opacity-85"
+              />
+              <span class="flex-none text-ink-2">{{ providerNameOf(leadMember) }}</span>
+              <span class="opacity-50 flex-none">·</span>
+              <span class="font-mono text-[10.5px] text-ink-3 truncate">{{ modelLabelOf(leadMember) }}</span>
             </div>
           </div>
 
@@ -241,16 +280,23 @@ async function onStopAll() {
               </span>
             </div>
             <div class="flex items-center gap-1.5 mt-0.5 text-[11px] leading-[15px] min-w-0">
-              <span :class="statusTone(m)" class="flex-none">{{ statusText(m) }}</span>
+              <span :class="statusTone(m)" class="flex-none fw-520">{{ statusText(m) }}</span>
               <span v-if="(m.queued ?? 0) > 0" class="text-ink-3 flex-none">· 排队 {{ m.queued }}</span>
-              <span v-else-if="specialtyOf(m)" class="text-ink-3 truncate">· {{ specialtyOf(m) }}</span>
             </div>
             <div
-              v-if="currentTask(m)"
-              class="mt-1.5 px-2 py-1 rounded-[6px] bg-hover/80 text-[11px] leading-[15px] text-ink-2 line-clamp-2"
-              :title="currentTask(m)"
+              class="flex items-center gap-1.5 mt-1 text-[11px] leading-[15px] text-ink-3 min-w-0"
+              :title="`${providerNameOf(m)} · ${modelLabelOf(m)}`"
             >
-              {{ currentTask(m) }}
+              <ProviderIcon
+                v-if="m.agentId"
+                :id="m.agentId"
+                :name="providerNameOf(m)"
+                :size="12"
+                class="flex-none opacity-85"
+              />
+              <span class="flex-none text-ink-2">{{ providerNameOf(m) }}</span>
+              <span class="opacity-50 flex-none">·</span>
+              <span class="font-mono text-[10.5px] text-ink-3 truncate">{{ modelLabelOf(m) }}</span>
             </div>
           </div>
 

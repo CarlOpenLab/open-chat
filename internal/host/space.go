@@ -777,6 +777,7 @@ type spaceMemberSession struct {
 	status       string // idle | connecting | ready | running | error
 	errMsg       string
 	acpSessionID string
+	model        string
 	connecting   chan struct{}
 	connectErr   error
 	pending      map[string]bool
@@ -1542,6 +1543,9 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 				item.Error = sess.errMsg
 				item.Pending = len(sess.pending)
 				item.Queued = len(sess.queue)
+				if sess.model != "" {
+					item.Model = sess.model
+				}
 				if sess.activeRun != nil {
 					item.ActiveRunID = sess.activeRun.runID
 				}
@@ -1559,6 +1563,7 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 			BotName:   h.spaceLeaderDisplayName(sp),
 			AgentID:   sp.LeaderAgentID,
 			AgentName: agentName,
+			Model:     sp.LeaderModelValue,
 			IsLead:    true,
 			Status:    "idle",
 		}
@@ -1570,10 +1575,12 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 		bot, hasBot := h.botByID(botID)
 		agentID := ""
 		agentName := ""
+		modelValue := ""
 		botName := botID
 		if hasBot {
 			botName = bot.Name
 			agentID = bot.AgentID
+			modelValue = bot.ModelValue
 			if a, ok := h.agent(bot.AgentID); ok {
 				agentName = a.Name
 			} else {
@@ -1585,6 +1592,7 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 			BotName:   botName,
 			AgentID:   agentID,
 			AgentName: agentName,
+			Model:     modelValue,
 			IsLead:    mode == "bot" && botID == sp.LeadBotID,
 			Status:    "idle",
 		}
@@ -2105,22 +2113,77 @@ func buildSpaceMemberPrompt(
 
 // ------------------------------------------------------------ sidecar session & execution
 
+func extractModelFromConfigOptions(opts []any, overrideValue string) string {
+	for _, raw := range opts {
+		opt, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		id, _ := opt["id"].(string)
+		cat, _ := opt["category"].(string)
+		if cat != "model" && !strings.Contains(strings.ToLower(id), "model") {
+			continue
+		}
+		target := strings.TrimSpace(overrideValue)
+		if target == "" {
+			if cur, ok := opt["currentValue"].(string); ok {
+				target = strings.TrimSpace(cur)
+			}
+		}
+		if target == "" {
+			return ""
+		}
+		if rawItems, ok := opt["options"].([]any); ok {
+			for _, item := range rawItems {
+				m, ok := item.(map[string]any)
+				if !ok {
+					continue
+				}
+				if nested, ok := m["options"].([]any); ok {
+					for _, sub := range nested {
+						sm, ok := sub.(map[string]any)
+						if !ok {
+							continue
+						}
+						if v, _ := sm["value"].(string); v == target {
+							if n, _ := sm["name"].(string); strings.TrimSpace(n) != "" {
+								return strings.TrimSpace(n)
+							}
+							return target
+						}
+					}
+					continue
+				}
+				if v, _ := m["value"].(string); v == target {
+					if n, _ := m["name"].(string); strings.TrimSpace(n) != "" {
+						return strings.TrimSpace(n)
+					}
+					return target
+				}
+			}
+		}
+		return target
+	}
+	return strings.TrimSpace(overrideValue)
+}
+
 // connectSpaceSession opens (or resumes) the ACP session for a bot inside a
 // space. It performs no runtime-state mutation: the caller settles the claimed
 // session entry atomically together with run registration.
-func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID string, bot Bot) (resumed bool, acpSessionID string, err error) {
+func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID string, bot Bot) (resumed bool, acpSessionID string, modelName string, err error) {
 	a, ok := h.agent(bot.AgentID)
 	if !ok {
-		return false, "", fmt.Errorf("Bot「%s」绑定的 Agent 不存在：%s", bot.Name, bot.AgentID)
+		return false, "", "", fmt.Errorf("Bot「%s」绑定的 Agent 不存在：%s", bot.Name, bot.AgentID)
 	}
 	if !a.Available {
-		return false, "", fmt.Errorf("没有找到 %s 的命令行（%s）", a.Name, a.Probe)
+		return false, "", "", fmt.Errorf("没有找到 %s 的命令行（%s）", a.Name, a.Probe)
 	}
 
 	sc, scErr := h.sidecar()
 	var openRes struct {
-		AcpSessionID string `json:"acpSessionId"`
-		Resumed      bool   `json:"resumed"`
+		AcpSessionID  string `json:"acpSessionId"`
+		Resumed       bool   `json:"resumed"`
+		ConfigOptions []any  `json:"configOptions"`
 	}
 	if scErr == nil {
 		openCtx, cancel := context.WithTimeout(ctx, 4*time.Minute)
@@ -2153,12 +2216,13 @@ func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID stri
 		}
 	}
 	if scErr != nil {
-		return false, "", scErr
+		return false, "", "", scErr
 	}
 	h.spaces.setMemberState(sp.ID, sessionID, bot.ID, func(ms *SpaceMemberState) {
 		ms.AcpSessionID = openRes.AcpSessionID
 	})
-	return openRes.Resumed, openRes.AcpSessionID, nil
+	resolvedModel := extractModelFromConfigOptions(openRes.ConfigOptions, bot.ModelValue)
+	return openRes.Resumed, openRes.AcpSessionID, resolvedModel, nil
 }
 
 func (h *Host) closeSpaceMemberSession(spaceID, sessionID, botID string) {
@@ -2398,9 +2462,10 @@ func (h *Host) invokeSpaceBot(
 
 	resumed := wasReady
 	openSessionID := readySessionID
+	openModel := ""
 	var connErr error
 	if !wasReady {
-		resumed, openSessionID, connErr = h.connectSpaceSession(ctx, sp, sessionID, bot)
+		resumed, openSessionID, openModel, connErr = h.connectSpaceSession(ctx, sp, sessionID, bot)
 	}
 	if connErr != nil {
 		// Settle the claim as failed, then report and drain queued requests —
@@ -2497,6 +2562,9 @@ func (h *Host) invokeSpaceBot(
 			sess.status = "running"
 			sess.errMsg = ""
 			sess.acpSessionID = openSessionID
+			if openModel != "" {
+				sess.model = openModel
+			}
 			if sess.connecting != nil {
 				close(sess.connecting)
 				sess.connecting = nil
@@ -2607,7 +2675,17 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 		e["botName"] = botName
 		t, _ := e["type"].(string)
 		switch t {
-		case "mode_update", "commands_update", "config_update", "usage", "raw", "session_info":
+		case "config_update":
+			if sess != nil {
+				if opts, ok := e["configOptions"].([]any); ok {
+					if m := extractModelFromConfigOptions(opts, ""); m != "" && m != sess.model {
+						sess.model = m
+						liveChanged = true
+					}
+				}
+			}
+			continue
+		case "mode_update", "commands_update", "usage", "raw", "session_info":
 			continue
 		case "message_delta":
 			if run != nil {

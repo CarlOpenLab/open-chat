@@ -98,6 +98,7 @@ export interface SpaceMemberLive {
   botName: string;
   agentId: string;
   agentName: string;
+  model?: string;
   isLead: boolean;
   status: Status;
   error?: string;

@@ -118,6 +118,7 @@ type SpaceMemberLive struct {
 	BotName     string `json:"botName"`
 	AgentID     string `json:"agentId"`
 	AgentName   string `json:"agentName"`
+	Model       string `json:"model,omitempty"`
 	IsLead      bool   `json:"isLead"`
 	Status      string `json:"status"` // idle | connecting | ready | running | error
 	Error       string `json:"error,omitempty"`
