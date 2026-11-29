@@ -849,6 +849,23 @@ async function onNewTerminal() {
   await termPaneRef.value?.createTerminal();
 }
 
+// Only animate width/opacity during explicit open/close toggles — never while dragging or resizing window.
+const animating = ref(false);
+let animTimer: ReturnType<typeof setTimeout> | null = null;
+
+watch(
+  () => props.open,
+  () => {
+    if (resizing.value) return;
+    animating.value = true;
+    if (animTimer) clearTimeout(animTimer);
+    animTimer = setTimeout(() => {
+      animating.value = false;
+      animTimer = null;
+    }, 260);
+  },
+);
+
 // Drag-to-resize left edge
 const resizing = ref(false);
 let startX = 0;
@@ -856,6 +873,11 @@ let startW = 0;
 
 function onResizeStart(e: PointerEvent) {
   e.preventDefault();
+  if (animTimer) {
+    clearTimeout(animTimer);
+    animTimer = null;
+  }
+  animating.value = false;
   resizing.value = true;
   startX = e.clientX;
   startW = store.workspaceWidth;
@@ -888,6 +910,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (animTimer) clearTimeout(animTimer);
   window.removeEventListener("resize", onWindowResize);
   window.removeEventListener("pointermove", onResizeMove);
   window.removeEventListener("pointerup", onResizeEnd);
@@ -909,10 +932,11 @@ async function refreshFiles() {
   <aside
     class="flex-none h-full min-h-0 relative overflow-hidden glass border-0 border-l border-solid z-8"
     :class="[
-      resizing ? 'select-none' : 'transition-[width,background-color,border-color,opacity] ease-oc',
+      resizing ? 'select-none transition-none' : '',
+      animating ? (props.open ? 'transition-[width,background-color,border-color,opacity] ease-oc duration-240' : 'transition-[width,background-color,border-color,opacity] ease-oc duration-220') : 'transition-none',
       props.open
-        ? 'bg-sidebar border-l-line opacity-100 duration-240'
-        : 'bg-transparent border-l-transparent opacity-0 pointer-events-none duration-220',
+        ? 'bg-sidebar border-l-line opacity-100'
+        : 'bg-transparent border-l-transparent opacity-0 pointer-events-none',
     ]"
     :style="{ width: props.open ? `${effectiveWidth}px` : '0px' }"
   >

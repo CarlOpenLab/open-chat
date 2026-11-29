@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { CloseOutlined, WarningOutlined } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
-import { Tooltip, message } from "antdv-next";
-import { computed, watch } from "vue";
+import { Modal, Tooltip, message } from "antdv-next";
+import { computed, ref, watch } from "vue";
 import { stateForLiveStatus } from "../botAvatar";
 import {
   LEADER_BOT_ID,
   activeSpace,
   activeSpaceMembersLive,
+  activeSpaceTranscript,
   botById,
   cancelSpaceBot,
   cancelSpaceSession,
@@ -14,9 +16,14 @@ import {
   probeModels,
   store,
 } from "../store";
+import { stripSpaceDispatchBlocks, type Segment, type SpaceItem } from "../transcript";
 import type { ConfigSelectOption, SpaceMemberLive } from "../types";
 import BotAvatar from "./BotAvatar.vue";
+import PlanCard from "./PlanCard.vue";
 import ProviderIcon from "./ProviderIcon.vue";
+import ReasoningBlock from "./ReasoningBlock.vue";
+import TextBlock from "./TextBlock.vue";
+import ToolChain from "./ToolChain.vue";
 
 const space = computed(() => activeSpace.value);
 const sessionId = computed(() => store.activeSpaceSessionId);
@@ -25,6 +32,57 @@ const workerMembers = computed(() => activeSpaceMembersLive.value.filter((m) => 
 const totalCount = computed(() => activeSpaceMembersLive.value.length);
 const runningCount = computed(
   () => activeSpaceMembersLive.value.filter((m) => m.status === "running" || m.status === "connecting").length,
+);
+
+// Floating live detail modal state (click a Bot to inspect its reasoning chain + tool calls + output)
+const inspectBotId = ref<string | null>(null);
+const inspectMember = computed<SpaceMemberLive | null>(() =>
+  inspectBotId.value
+    ? activeSpaceMembersLive.value.find((m) => m.botId === inspectBotId.value) ?? null
+    : null,
+);
+
+function runOfMember(m: SpaceMemberLive): Extract<SpaceItem, { kind: "bot_run" }> | null {
+  const list = activeSpaceTranscript.value?.items ?? [];
+  if (m.activeRunId) {
+    const active = list.find(
+      (it): it is Extract<SpaceItem, { kind: "bot_run" }> => it.kind === "bot_run" && it.id === m.activeRunId,
+    );
+    if (active) return active;
+  }
+  for (let i = list.length - 1; i >= 0; i--) {
+    const it = list[i];
+    if (it.kind === "bot_run" && it.botId === m.botId) return it;
+  }
+  return null;
+}
+
+const inspectRun = computed(() => (inspectMember.value ? runOfMember(inspectMember.value) : null));
+const inspectStreaming = computed(() => Boolean(inspectRun.value && !inspectRun.value.end));
+
+function openInspect(m: SpaceMemberLive) {
+  if (!runOfMember(m) && m.status !== "running" && m.status !== "connecting") return;
+  inspectBotId.value = m.botId;
+}
+
+function canInspect(m: SpaceMemberLive): boolean {
+  return m.status === "running" || m.status === "connecting" || Boolean(runOfMember(m));
+}
+
+function thoughtDurationSec(seg: Extract<Segment, { kind: "thought" }>): number | undefined {
+  if (!seg.endedAt) return undefined;
+  return Math.max(1, Math.round((seg.endedAt - seg.startedAt) / 1000));
+}
+
+function cleanText(seg: Extract<Segment, { kind: "text" }>): string {
+  return stripSpaceDispatchBlocks(seg.text);
+}
+
+watch(
+  () => [space.value?.id, sessionId.value],
+  () => {
+    inspectBotId.value = null;
+  },
 );
 
 // Lazily probe model metadata for member agents that have not been cached yet,
@@ -172,12 +230,15 @@ async function onStopAll() {
           <span>空间超管</span>
         </div>
         <div
-          class="flex items-start gap-2.5 px-2 py-2 rounded-[10px] border border-solid transition-colors duration-130"
-          :class="
+          class="group/card flex items-start gap-2.5 px-2 py-2 rounded-[10px] border border-solid transition-colors duration-130"
+          :class="[
             canStop(leadMember)
-              ? 'bg-ok-soft/35 border-ok/25'
-              : 'bg-surface/55 border-line/70'
-          "
+              ? 'bg-ok-soft/35 border-ok/25 hover:border-ok/45'
+              : 'bg-surface/55 border-line/70 hover:bg-hover/70',
+            canInspect(leadMember) ? 'cursor-pointer' : '',
+          ]"
+          :title="canInspect(leadMember) ? '点击查看思维链与详细输出' : undefined"
+          @click="openInspect(leadMember)"
         >
           <div class="relative flex-none mt-[1px]">
             <div class="w-[32px] h-[32px] rounded-[9px] bg-modal border border-solid border-line grid place-items-center overflow-visible">
@@ -223,8 +284,14 @@ async function onStopAll() {
             </div>
           </div>
 
-          <div v-if="canStop(leadMember)" class="flex items-center gap-1 flex-none mt-0.5">
+          <div class="flex items-center gap-1 flex-none mt-0.5">
+            <Tooltip v-if="canInspect(leadMember)" title="查看思维链与详细输出" :mouse-enter-delay="0.3">
+              <span class="inline-grid place-items-center w-[22px] h-[22px] rounded-[6px] text-ink-3 opacity-0 group-hover/card:opacity-100 transition-opacity hover:bg-hover hover:text-ink">
+                <Icon icon="lucide:eye" :width="12.5" :height="12.5" />
+              </span>
+            </Tooltip>
             <Tooltip
+              v-if="canStop(leadMember)"
               :title="`停止 ${leadMember.botName}${(leadMember.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
               :mouse-enter-delay="0.35"
             >
@@ -249,12 +316,15 @@ async function onStopAll() {
         <div
           v-for="m in workerMembers"
           :key="m.botId"
-          class="flex items-start gap-2.5 px-2 py-2 rounded-[10px] border border-solid transition-colors duration-130"
-          :class="
+          class="group/card flex items-start gap-2.5 px-2 py-2 rounded-[10px] border border-solid transition-colors duration-130"
+          :class="[
             canStop(m)
-              ? 'bg-ok-soft/35 border-ok/25'
-              : 'border-transparent hover:bg-hover/60'
-          "
+              ? 'bg-ok-soft/35 border-ok/25 hover:border-ok/45'
+              : 'border-transparent hover:bg-hover/60',
+            canInspect(m) ? 'cursor-pointer' : '',
+          ]"
+          :title="canInspect(m) ? '点击查看思维链与详细输出' : undefined"
+          @click="openInspect(m)"
         >
           <div class="relative flex-none mt-[1px]">
             <div class="w-[30px] h-[30px] rounded-[8px] bg-surface border border-solid border-line grid place-items-center overflow-visible">
@@ -300,8 +370,14 @@ async function onStopAll() {
             </div>
           </div>
 
-          <div v-if="canStop(m)" class="flex items-center gap-1 flex-none mt-0.5">
+          <div class="flex items-center gap-1 flex-none mt-0.5">
+            <Tooltip v-if="canInspect(m)" title="查看思维链与详细输出" :mouse-enter-delay="0.3">
+              <span class="inline-grid place-items-center w-[22px] h-[22px] rounded-[6px] text-ink-3 opacity-0 group-hover/card:opacity-100 transition-opacity hover:bg-hover hover:text-ink">
+                <Icon icon="lucide:eye" :width="12.5" :height="12.5" />
+              </span>
+            </Tooltip>
             <Tooltip
+              v-if="canStop(m)"
               :title="`停止 ${m.botName}${(m.queued ?? 0) > 0 ? '（含排队任务）' : ''}`"
               :mouse-enter-delay="0.35"
             >
@@ -336,5 +412,175 @@ async function onStopAll() {
         <span>管理成员</span>
       </button>
     </div>
+
+    <!-- Floating Bot Execution Detail Dialog (Reasoning Chain + Tool Calls + Live Output) -->
+    <Modal
+      :open="Boolean(inspectMember)"
+      :width="680"
+      :footer="null"
+      :closable="false"
+      wrap-class-name="oc-settings-modal"
+      centered
+      @cancel="inspectBotId = null"
+    >
+      <div v-if="inspectMember" class="flex flex-col max-h-[min(80dvh,640px)] bg-modal overflow-hidden">
+        <!-- Modal Header -->
+        <header class="flex-none px-5 py-3.5 border-0 border-b border-solid border-line flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-[34px] h-[34px] rounded-[9px] bg-hover border border-solid border-line grid place-items-center flex-none">
+              <BotAvatar
+                :avatar="avatarOf(inspectMember.botId)"
+                :name="inspectMember.botName"
+                :size="28"
+                :state="stateForLiveStatus(inspectMember.status, (inspectMember.pending ?? 0) > 0)"
+                :animated="inspectStreaming"
+                :halo="false"
+              />
+            </div>
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[14px] fw-600 text-ink truncate">{{ inspectMember.botName }}</span>
+                <span
+                  v-if="inspectMember.isLead"
+                  class="px-1.5 h-[16px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600 inline-flex items-center flex-none"
+                >
+                  超管
+                </span>
+                <span
+                  v-else
+                  class="px-1 h-[15px] rounded-[4px] bg-hover text-ink-3 text-[9.5px] fw-560 inline-flex items-center flex-none"
+                >
+                  BOT
+                </span>
+                <span
+                  class="inline-flex items-center gap-1 text-[11px] fw-530 ml-1"
+                  :class="statusTone(inspectMember)"
+                >
+                  <i class="w-[5.5px] h-[5.5px] rounded-full" :class="presenceDotClass(inspectMember)" />
+                  <span>{{ statusText(inspectMember) }}</span>
+                </span>
+              </div>
+              <div class="flex items-center gap-1.5 mt-0.5 text-[11px] text-ink-3">
+                <ProviderIcon
+                  v-if="inspectMember.agentId"
+                  :id="inspectMember.agentId"
+                  :name="providerNameOf(inspectMember)"
+                  :size="11.5"
+                  class="flex-none opacity-85"
+                />
+                <span class="text-ink-2">{{ providerNameOf(inspectMember) }}</span>
+                <span class="opacity-45">·</span>
+                <span class="font-mono text-[10.5px]">{{ modelLabelOf(inspectMember) }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-none">
+            <button
+              v-if="canStop(inspectMember)"
+              type="button"
+              class="inline-flex items-center gap-1 h-[26px] px-2.5 rounded-[7px] border border-solid border-err/30 bg-err-soft text-err text-[11.5px] fw-560 cursor-pointer transition-opacity hover:opacity-85"
+              @click="onStopBot(inspectMember.botId, inspectMember.botName)"
+            >
+              <Icon icon="lucide:square" :width="9" :height="9" />
+              <span>停止</span>
+            </button>
+            <button
+              type="button"
+              class="inline-grid place-items-center w-7 h-7 border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
+              aria-label="关闭"
+              @click="inspectBotId = null"
+            >
+              <CloseOutlined class="text-[12.5px]" />
+            </button>
+          </div>
+        </header>
+
+        <!-- Modal Body: Live Reasoning Chain + Tool Calls + Output -->
+        <div class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-2">
+          <template v-if="inspectRun">
+            <div
+              v-if="inspectRun.task"
+              class="mb-1 pl-2.5 py-1.5 border-0 border-l-[3px] border-solid border-l-line-strong bg-hover/40 rounded-r-[6px] text-[12px] text-ink-2 leading-relaxed"
+            >
+              <span class="text-ink-3 fw-560">当前任务：</span>{{ inspectRun.task }}
+            </div>
+
+            <template v-for="(seg, si) in inspectRun.segments" :key="seg.id">
+              <ReasoningBlock
+                v-if="seg.kind === 'thought'"
+                :text="seg.text"
+                :live="inspectStreaming && !seg.endedAt"
+                :duration-sec="thoughtDurationSec(seg)"
+              />
+              <ToolChain
+                v-else-if="seg.kind === 'tools'"
+                :calls="seg.calls"
+                :live="inspectStreaming"
+              />
+              <PlanCard v-else-if="seg.kind === 'plan'" :entries="seg.entries" />
+              <div v-else-if="seg.kind === 'text' && cleanText(seg)" class="mt-1">
+                <TextBlock
+                  :content="cleanText(seg)"
+                  :streaming="inspectStreaming && si === inspectRun.segments.length - 1"
+                />
+              </div>
+              <div
+                v-else-if="seg.kind === 'notice'"
+                class="flex items-center gap-[7px] text-[12px] my-1"
+                :class="
+                  seg.level === 'error'
+                    ? 'text-err bg-err-soft rounded-[8px] px-[10px] py-[7px]'
+                    : seg.level === 'warn'
+                      ? 'text-warn'
+                      : 'text-ink-2'
+                "
+              >
+                {{ seg.text }}
+              </div>
+            </template>
+
+            <div
+              v-if="inspectStreaming && inspectRun.segments.length === 0"
+              class="flex items-center gap-2 text-[13px] text-ink-3 py-4"
+            >
+              <span class="inline-flex gap-[3px]">
+                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
+                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.15s]" />
+                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.3s]" />
+              </span>
+              <span class="shimmer-text">正在思考并准备执行…</span>
+            </div>
+
+            <div
+              v-if="inspectRun.end && inspectRun.end.stopReason !== 'end_turn' && inspectRun.end.stopReason !== 'cancelled'"
+              class="flex items-center gap-[7px] text-[12.5px] mt-1 text-err bg-err-soft rounded-[8px] px-[10px] py-[7px]"
+            >
+              <WarningOutlined />
+              <span>{{ inspectRun.end.error || `回合结束：${inspectRun.end.stopReason}` }}</span>
+            </div>
+            <div
+              v-else-if="inspectRun.end?.stopReason === 'cancelled'"
+              class="flex items-center gap-[6px] text-[11.5px] text-ink-3 mt-1"
+            >
+              <Icon icon="lucide:ban" :width="11.5" :height="11.5" />
+              <span>已停止生成</span>
+            </div>
+          </template>
+
+          <div
+            v-else
+            class="flex items-center justify-center gap-2 text-[13px] text-ink-3 py-8"
+          >
+            <span class="inline-flex gap-[3px]">
+              <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
+              <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.15s]" />
+              <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.3s]" />
+            </span>
+            <span class="shimmer-text">正在建立连接…</span>
+          </div>
+        </div>
+      </div>
+    </Modal>
   </div>
 </template>

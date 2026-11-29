@@ -594,6 +594,31 @@ function isRunStreaming(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean {
   return !run.end;
 }
 
+function liveActivityHint(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
+  if (!isRunStreaming(run)) return "";
+  for (let i = run.segments.length - 1; i >= 0; i--) {
+    const seg = run.segments[i];
+    if (seg.kind === "tools") {
+      for (let j = seg.calls.length - 1; j >= 0; j--) {
+        const c = seg.calls[j];
+        if (c.status === "pending" || c.status === "in_progress") {
+          const title = (c.title || c.kind || "").trim();
+          if (title) return `正在执行：${title.length > 32 ? `${title.slice(0, 32)}…` : title}`;
+          return "正在调用工具执行…";
+        }
+      }
+    }
+  }
+  if (run.segments.some((s) => s.kind === "thought" && !s.endedAt)) {
+    return "正在思考中…";
+  }
+  const hasVisibleText = run.segments.some((s) => s.kind === "text" && cleanSegmentText(s));
+  if (!hasVisibleText) {
+    return "正在思考并准备执行…";
+  }
+  return "";
+}
+
 function runDurationText(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
   const d = run.end?.durationMs;
   if (!d || d < 1000) return "";
@@ -1261,7 +1286,7 @@ async function confirmDelete() {
                       </template>
 
                       <div
-                        v-if="isRunStreaming(item) && item.segments.length === 0"
+                        v-if="liveActivityHint(item)"
                         class="flex items-center gap-2 text-[13px] text-ink-3 py-1"
                       >
                         <span class="inline-flex gap-[3px]">
@@ -1269,7 +1294,7 @@ async function confirmDelete() {
                           <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.15s]" />
                           <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.3s]" />
                         </span>
-                        <span class="shimmer-text">正在思考并准备执行…</span>
+                        <span class="shimmer-text">{{ liveActivityHint(item) }}</span>
                       </div>
 
                       <div
