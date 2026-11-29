@@ -782,7 +782,14 @@ type spaceMemberSession struct {
 	connectErr   error
 	pending      map[string]bool
 	activeRun    *spaceRun
+	lastRun      *spaceRun
 	queue        []*spaceInvoke
+	// lastAgentEventAt tracks the member's most recent stream output, so the
+	// empty-turn retry can tell a dropped prompt from a late one in flight.
+	lastAgentEventAt int64
+	// autoRetryUsed caps the empty-end_turn retry at one attempt; cleared as
+	// soon as a run produces real output again.
+	autoRetryUsed bool
 }
 
 // spaceInvoke is one pending prompt for a member, either executing or waiting
@@ -815,7 +822,12 @@ type spaceRun struct {
 	dispatchedBy string
 	startedAt    int64
 	textBuf      strings.Builder
-	cancelGen    int
+	toolCalls    int
+	// Retry inputs snapshotted so a short-circuited empty turn can be
+	// re-invoked with the same instruction and prompt context.
+	triggerSeq  int64
+	extraBlocks []Block
+	cancelGen   int
 }
 
 type spaceDispatchResult struct {
@@ -2552,6 +2564,8 @@ func (h *Host) invokeSpaceBot(
 		batchID:      batchID,
 		dispatchedBy: dispatchedBy,
 		startedAt:    now(),
+		triggerSeq:   triggerSeq,
+		extraBlocks:  extraBlocks,
 		cancelGen:    cancelGen,
 	}
 
@@ -2668,6 +2682,12 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 	if run != nil {
 		runID = run.runID
 		botName = run.botName
+	} else if sess != nil && sess.lastRun != nil {
+		// The agent kept streaming after its run ended (post-turn
+		// continuation): stamp late output with the finished run's id so the
+		// transcript can still attach it to that run's bubble.
+		runID = sess.lastRun.runID
+		botName = sess.lastRun.botName
 	}
 
 	for _, e := range events {
@@ -2697,6 +2717,10 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 					run.textBuf.WriteString(s)
 				}
 			}
+		case "tool_call":
+			if run != nil {
+				run.toolCalls++
+			}
 		case "permission_request":
 			if sess != nil {
 				if rid, ok := e["requestId"].(string); ok {
@@ -2716,6 +2740,9 @@ func (h *Host) spaceAgentEvents(spaceID, sessionID, botID string, events []Event
 			continue
 		}
 		keep = append(keep, e)
+	}
+	if len(keep) > 0 && sess != nil {
+		sess.lastAgentEventAt = now()
 	}
 	h.spaceMu.Unlock()
 
@@ -2740,10 +2767,16 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 		if sess, ok := rt.sessions[botID]; ok {
 			run = sess.activeRun
 			sess.activeRun = nil
+			if run != nil {
+				sess.lastRun = run
+			}
 			if sess.status == "running" {
 				sess.status = "ready"
 			}
 			sess.pending = map[string]bool{}
+			if run != nil && run.textBuf.Len() > 0 {
+				sess.autoRetryUsed = false
+			}
 		}
 	}
 	h.spaceMu.Unlock()
@@ -2756,6 +2789,10 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 
 	stopReason, _ := turnEnd["stopReason"].(string)
 	errMsg, _ := turnEnd["error"].(string)
+	durationMs := int64(0)
+	if run.startedAt > 0 {
+		durationMs = now() - run.startedAt
+	}
 	endEv := Event{
 		"type":       "bot_run_end",
 		"runId":      run.runID,
@@ -2767,8 +2804,8 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	if errMsg != "" {
 		endEv["error"] = errMsg
 	}
-	if run.startedAt > 0 {
-		endEv["durationMs"] = now() - run.startedAt
+	if durationMs > 0 {
+		endEv["durationMs"] = durationMs
 	}
 	h.emitSpace(runKey, endEv)
 
@@ -2798,12 +2835,36 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 			sp.Preview = run.botName + ": " + p
 		}
 	})
-	_ = h.spaces.updateSessionPreview(spaceID, sessionID, run.botName+": "+oneLine(cleanOutput, 80))
+	if p := oneLine(cleanOutput, 80); p != "" {
+		// Keep the trailing "名字: " off the preview when a turn produced no
+		// output (e.g. a short-circuited empty end_turn).
+		_ = h.spaces.updateSessionPreview(spaceID, sessionID, run.botName+": "+p)
+	}
 	h.pushSpaceLive(spaceID, sessionID)
 
 	// If cancelled globally, do not orchestrate further hops.
 	if run.cancelGen != curCancelGen || stopReason == "cancelled" {
 		return
+	}
+
+	// Short-circuited empty turn: a sub-second end_turn with no text and no
+	// tool calls is the signature of an agent that resolved a prompt received
+	// while its previous turn was still streaming (CodeBuddy answers mid-turn
+	// prompts this way and replies later via out-of-band updates). Surface it
+	// instead of leaving a silent empty bubble, and retry once if the late
+	// reply never shows up.
+	if stopReason == "end_turn" && errMsg == "" && run.textBuf.Len() == 0 && run.toolCalls == 0 &&
+		durationMs > 0 && durationMs < 5_000 && run.batchID == "" &&
+		(run.source == "mention" || run.source == "lead") {
+		endAt := now()
+		h.emitSpace(runKey, Event{
+			"type":  "notice",
+			"level": "info",
+			"text": fmt.Sprintf("@%s 本次回复为空（%dms 内 end_turn）：它上一回合可能仍在后台执行，回复或将稍后到达；若持续无输出将自动重试一次",
+				run.botName, durationMs),
+			"t": endAt,
+		})
+		h.scheduleSpaceEmptyRetry(run, endAt)
 	}
 
 	// 1) If this was a Worker run inside a dispatch batch, report back to the batch.
@@ -2927,6 +2988,44 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 	}
 
 	h.pumpSpaceQueue(spaceID, sessionID, botID)
+}
+
+// scheduleSpaceEmptyRetry re-invokes a member whose run ended as a
+// short-circuited empty end_turn. Mid-turn prompts are either queued inside
+// the agent (a late reply will stream in on its own) or silently dropped; if
+// after a grace period nothing has arrived and the member is still idle, the
+// prompt was dropped, so send it again — once, with a fresh run and prompt.
+func (h *Host) scheduleSpaceEmptyRetry(run *spaceRun, endAt int64) {
+	const emptyRetryDelay = 15 * time.Second
+	time.AfterFunc(emptyRetryDelay, func() {
+		runKey := spaceRunKey(run.spaceID, run.sessionID)
+		h.spaceMu.Lock()
+		rt := h.spaceRuntimes[runKey]
+		var sess *spaceMemberSession
+		if rt != nil && rt.cancelGen == run.cancelGen {
+			sess = rt.sessions[run.botID]
+		}
+		skip := sess == nil || sess.activeRun != nil || sess.connecting != nil ||
+			sess.status == "running" || len(sess.queue) > 0 || sess.autoRetryUsed ||
+			sess.lastAgentEventAt > endAt
+		h.spaceMu.Unlock()
+		if skip {
+			// A newer turn took over or the late reply is already streaming.
+			return
+		}
+		h.spaceMu.Lock()
+		sess.autoRetryUsed = true
+		h.spaceMu.Unlock()
+		h.emitSpace(runKey, Event{
+			"type":  "notice",
+			"level": "info",
+			"text":  fmt.Sprintf("@%s 空回复后持续无输出，已自动重试「%s」", run.botName, oneLine(run.task, 60)),
+			"t":     now(),
+		})
+		h.pushSpaceLive(run.spaceID, run.sessionID)
+		go h.invokeSpaceBot(context.Background(), run.spaceID, run.sessionID, run.botID, "run-"+newID(),
+			run.source, run.task, run.extraBlocks, run.hop, run.batchID, run.dispatchedBy, run.triggerSeq)
+	})
 }
 
 func (h *Host) recordBatchFailure(spaceID, sessionID, batchID, runID, errMsg string) {

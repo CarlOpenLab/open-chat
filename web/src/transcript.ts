@@ -273,6 +273,23 @@ function findBotRun(tr: SpaceTranscript, runId?: string, botId?: string): Extrac
   return null;
 }
 
+// Stream events can outlive their run: agents like CodeBuddy keep producing
+// after the host already closed the run, and those late deltas arrive without
+// a runId (or with none matching an open run). Attach them to the bot's most
+// recent run — live push and archive replay share this path, so late output
+// stays visible in both instead of silently disappearing.
+function findBotRunForStream(tr: SpaceTranscript, runId?: string, botId?: string): Extract<SpaceItem, { kind: "bot_run" }> | null {
+  const run = findBotRun(tr, runId, botId);
+  if (run) return run;
+  if (botId) {
+    for (let i = tr.items.length - 1; i >= 0; i--) {
+      const it = tr.items[i];
+      if (it.kind === "bot_run" && it.botId === botId) return it;
+    }
+  }
+  return null;
+}
+
 function closeRunThought(run: Extract<SpaceItem, { kind: "bot_run" }>, t: number) {
   const last = run.segments[run.segments.length - 1];
   if (last?.kind === "thought" && !last.endedAt) last.endedAt = t;
@@ -328,7 +345,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "thought_delta": {
-      const run = findBotRun(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, e.botId);
       if (!run) return;
       const last = run.segments[run.segments.length - 1];
       if (last?.kind === "thought" && !last.endedAt) last.text += e.text;
@@ -336,7 +353,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "message_delta": {
-      const run = findBotRun(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, e.botId);
       if (!run) return;
       closeRunThought(run, t);
       const last = run.segments[run.segments.length - 1];
@@ -346,7 +363,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
     }
     case "tool_call":
     case "tool_call_update": {
-      const run = findBotRun(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, e.botId);
       if (!run) return;
       closeRunThought(run, t);
       const found = findRunCall(run, e.toolCall.toolCallId);
@@ -360,7 +377,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "plan": {
-      const run = findBotRun(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, e.botId);
       if (!run) return;
       const existing = run.segments.find((s) => s.kind === "plan");
       if (existing && existing.kind === "plan") existing.entries = e.entries;
@@ -371,7 +388,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "space_dispatch": {
-      const run = findBotRun(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, e.botId);
       if (!run) return;
       closeRunThought(run, t);
       run.segments.push({
@@ -383,7 +400,7 @@ function applySpaceOne(tr: SpaceTranscript, e: SpaceEvent): void {
       return;
     }
     case "permission_request": {
-      const run = findBotRun(tr, e.runId, e.botId);
+      const run = findBotRunForStream(tr, e.runId, e.botId);
       if (!run) return;
       closeRunThought(run, t);
       run.segments.push({
