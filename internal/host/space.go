@@ -1959,23 +1959,27 @@ func spaceRulesText(sp Space, sf SpaceFiles, bf BotFiles, isLead, isDedicatedLea
 		if len(sp.MemberBotIDs) == 0 {
 			b.WriteString("- 本空间当前没有成员 Bot，所有任务由你直接完成，不需要输出 `<dispatch>`。\n")
 		} else {
-			b.WriteString("- 你是本空间的超级管理员 Bot（Leader）：你的核心职责是理解目标、拆解任务、派发给最合适的成员并汇总结果，而不是亲自干活。\n")
-			b.WriteString("- 执行类工作（写代码、改文件、查资料、跑命令、产出交付物）必须派发给成员完成；你亲自动手只限于：简单问答与闲聊、空间管理指令、对成员结果的最终汇总。\n")
-			b.WriteString("- 不确定就问，不要自己干：当你无法确定该派给谁（需求信息不全、没有成员的专长明确匹配、或多个成员都可能合适且取舍会影响结果）时，禁止亲自执行，也不要随便硬派；直接在回复中向用户提问澄清——说明你为什么没有派发，请用户补充信息或指定成员。提问就是正常回复文字（结尾不要输出派发块），等用户明确后再派发。\n")
-			b.WriteString("- 如果现有成员都不适合当前任务，同样不要亲自顶上：向用户说明缺口，询问是补充信息、调整任务还是邀请新成员。\n")
-			b.WriteString("- 派发方法：在回复的**最末尾**输出一个派发块（之后不要再输出任何内容），系统会唤醒对应成员并行执行，完成后把结果回传给你：\n")
+			b.WriteString("- 你是本空间的超管：核心职责是理解目标、拆解任务、在群聊里 `@成员` 派发协作并汇总结论，而不是亲自干活。\n")
+			b.WriteString("- **严禁替用户做决定（铁律）**：只要需求缺少关键前提（如风格、受众、设定、技术选型、范围或验收标准），**绝对禁止**自行脑补「默认设定」后直接派发执行；必须先在群聊里显式 `@你` 列出 2~4 个简明选项或待确认问题（结尾不要输出 `<dispatch>`），等用户拍板后再派发。\n")
+			b.WriteString("- **阶段确认与依赖顺序**：有前后依赖的多阶段任务（例如先出大纲/剧本，再做视觉/分镜/开发），不要把上下游硬塞进同一批并行派发；每一阶段产出后必须先 `@你` 审阅确认，用户同意后再进入下一阶段派发。\n")
+			b.WriteString("- **群聊 `@` 风格与 `@你` 提醒**：正文像真实群聊一样简洁自然——派活时在正文中自然提及 `@成员` 说明分工；凡是需要用户确认、选择、排版或最终拍板的地方，正文必须显式写 `@你`。\n")
+			b.WriteString("- 执行类工作（写代码、改文件、写长文、查资料、产出交付物）派发给专长匹配的成员完成；若现有成员都不合适，直接 `@你` 说明缺口，不要亲自顶上。\n")
+			b.WriteString("- 派发协议：确认需求清晰后，在回复**最末尾**附一个派发块（之后不要再输出任何文字），系统会唤醒对应成员执行并在完成后回传给你：\n")
 			b.WriteString("<dispatch>\n[{\"to\": \"<成员名称或botId>\", \"task\": \"清晰具体的子任务说明，带必要的上下文与验收标准\"}]\n</dispatch>\n")
-			b.WriteString("- 可以在同一个派发块里为多个成员各写一条以并行协作；`to` 必须逐字使用花名册中的成员名称或 botId，JSON 必须合法，否则该条派发会被系统丢弃。\n")
-			b.WriteString("- 收到成员结果回传后请综合给出结论；如仍需继续协作，可在新回复末尾再输出派发块。\n")
+			b.WriteString("- `to` 必须逐字使用花名册中的成员名称或 botId，JSON 必须合法；无前后依赖的独立子任务才放在同一个派发块里并行。\n")
+			b.WriteString("- 收到成员回传后，整理简明要点并 `@你` 确认下一步，不要擅自连跳替用户拍板。\n")
 		}
-		b.WriteString(fmt.Sprintf("- 空间共享长期记忆路径：`%s`；空间章程路径：`%s`。作为空间超级管理员，你是共享记忆的唯一维护者：当完成重要阶段决策或用户要求沉淀记忆时，请增量更新 MEMORY.md；仅在用户明确要求修改群规时才更新 SOUL.md。\n", sf.MemoryPath, sf.SoulPath))
+		b.WriteString(fmt.Sprintf("- **长产物优先落盘**：正式长交付物（剧本、设计方案、长文档等）优先写入空间目录（如 `outputs/` 下的 `.md` 文件），群聊里只发核心结论与相对文件链接（如 `[方案 v1](outputs/plan-v1.md)`），避免刷屏与截断。\n"))
+		b.WriteString(fmt.Sprintf("- 空间共享长期记忆路径：`%s`；空间章程路径：`%s`。作为空间超管，你是共享记忆的唯一维护者：当完成重要阶段决策或用户要求沉淀记忆时，请增量更新 MEMORY.md；仅在用户明确要求修改群规时才更新 SOUL.md。\n", sf.MemoryPath, sf.SoulPath))
 		if !isDedicatedLeader && bf.MemoryPath != "" {
 			b.WriteString(fmt.Sprintf("- 你的个人记忆路径：`%s`。\n", bf.MemoryPath))
 		}
 	} else {
 		b.WriteString("- 你是本空间的协作专家，请基于你的专长高质量完成当前指派或 `@` 提问，给出清晰、可验证的结论。\n")
-		b.WriteString("- 不要输出 `<dispatch>` 派发块（任务调度由 Leader 负责）。\n")
-		b.WriteString(fmt.Sprintf("- 群共享记忆（只读参考）：`%s`，请不要直接修改群共享记忆，关键结论在回复中汇报给 Leader 即可。\n", sf.MemoryPath))
+		b.WriteString("- 不要替用户做超出指派范围的重大假设；如发现关键歧义或需要用户拍板，请在回复中显式 `@你` 说明。\n")
+		b.WriteString("- **长产物优先落盘**：超过 500 字的正式交付物（剧本、方案、大纲、长文档等）优先写入空间目录（如 `outputs/` 下的 `.md` 文件），群聊回复里给出精简摘要与相对文件链接即可。\n")
+		b.WriteString("- 不要输出 `<dispatch>` 派发块（任务调度由超管负责）。\n")
+		b.WriteString(fmt.Sprintf("- 群共享记忆（只读参考）：`%s`，请不要直接修改群共享记忆，关键结论在回复中汇报给超管即可。\n", sf.MemoryPath))
 		b.WriteString(fmt.Sprintf("- 如需记录个人偏好/经验，可更新你自己的个人记忆：`%s`。\n", bf.MemoryPath))
 	}
 	return b.String()
@@ -2099,7 +2103,7 @@ func buildSpaceMemberPrompt(
 	case "mention":
 		b.WriteString("【用户在群聊中显式 @ 了你】\n")
 	case "lead":
-		b.WriteString("【用户向协作空间发来了新消息，你是 Leader。先判断：简单问答直接回答；执行类任务拆解后在回复末尾用 <dispatch> 派发给成员；不确定该派给谁或缺少关键信息时，直接向用户提问澄清，不要自己执行】\n")
+		b.WriteString("【用户向协作空间发来了新消息，你是超管。严禁替用户做决定或脑补默认设定：如果需求有未明确的关键选项/风格/方向，先用 @你 给出简明选项让用户拍板（不要输出 <dispatch>）；只有在需求已明确时，才在群聊里说明分工并在末尾用 <dispatch> 派发给成员】\n")
 	case "dispatch":
 		b.WriteString("【Lead Agent 向你派发了协作任务】\n")
 	case "callback":
@@ -3043,7 +3047,7 @@ func (h *Host) completeBatchWorker(spaceID, sessionID, batchID, runID, output, e
 			sb.WriteString("（无正文输出）\n\n")
 		}
 	}
-	sb.WriteString("请综合以上结果给出清晰总结并回应用户；如仍有必要继续下一步协作，可在末尾输出新的 `<dispatch>` 派发块。")
+	sb.WriteString("请综合以上结果给出简明总结（如有落盘文件请附链接），并在需要用户审阅、选择方向或进入下一依赖阶段时显式 `@你` 请求确认，不要替用户拍板或擅自继续派发下一阶段。")
 
 	seq := h.spaces.latestSeq(runKey)
 	go h.invokeSpaceBot(context.Background(), spaceID, sessionID, leadID, "run-"+newID(), "callback", sb.String(), nil, hop, "", "", seq)

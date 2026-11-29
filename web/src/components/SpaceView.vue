@@ -259,7 +259,6 @@ watch([() => space.value.id, sessionId], () => {
   mentionOpen.value = false;
   mentionRange.value = null;
   attachedImages.value = [];
-  expandedDispatch.value = {};
   lastEditorValue = null;
   draftSlots.value = tokenizeDraft(draft.value);
   void nextTick(() => updateScrollable());
@@ -521,6 +520,7 @@ const scrollerItems = computed<MessageScrollerItem[]>(() => {
     } else if (it.kind === "bot_run") {
       const roleTag = it.isLead ? "（超管）" : "";
       const src = sourceLabel(it);
+      const pingMe = mentionsMe(it) ? "[@你] " : "";
       const reply = spaceBotAnswerText(it).replace(/\s+/g, " ").trim();
       const taskText = it.task?.replace(/\s+/g, " ").trim();
       const desc = reply
@@ -536,7 +536,7 @@ const scrollerItems = computed<MessageScrollerItem[]>(() => {
             : undefined;
       out.push({
         id: it.id,
-        title: `${it.botName}${roleTag}${src ? ` · ${src}` : ""}`,
+        title: `${pingMe}${it.botName}${roleTag}${src ? ` · ${src}` : ""}`,
         description: desc,
       });
     }
@@ -563,16 +563,22 @@ watch(
 function sourceLabel(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
   switch (run.source) {
     case "mention":
-      return "被 @ 呼叫";
+      return "回复 @你";
     case "dispatch":
-      return run.dispatchedBy ? `${run.dispatchedBy} 派发` : "超管派发";
+      return run.dispatchedBy ? `回复 @${run.dispatchedBy}` : "回复 @超管";
     case "callback":
-      return "汇总回报";
+      return "汇总汇报";
     case "summarize":
       return "沉淀记忆";
     default:
-      return run.isLead ? "统筹响应" : "";
+      return "";
   }
+}
+
+function mentionsMe(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean {
+  const text = spaceBotAnswerText(run);
+  if (!text) return false;
+  return /(?:^|[\s，。！？、；：(（【])@(?:你|用户)(?=$|[\s，。！？、；：)）】])/.test(text);
 }
 
 function botAvatarOf(botId: string): string {
@@ -642,12 +648,7 @@ const dispatchStateLabel: Record<DispatchRunState, string> = {
 
 // ---- Slack-style rows, date dividers & compact grouping --------------------
 
-const expandedDispatch = ref<Record<string, boolean>>({});
 
-function toggleDispatch(runId?: string) {
-  if (!runId) return;
-  expandedDispatch.value = { ...expandedDispatch.value, [runId]: !expandedDispatch.value[runId] };
-}
 
 function itemTimestamp(it: SpaceItem): number {
   return it.kind === "bot_run" ? it.startedAt : it.t;
@@ -702,11 +703,6 @@ function dispatchWorkerRun(runId?: string): Extract<SpaceItem, { kind: "bot_run"
   if (!runId) return null;
   const it = items.value.find((x) => x.kind === "bot_run" && x.id === runId);
   return it && it.kind === "bot_run" ? it : null;
-}
-
-function workerReplyText(runId?: string): string {
-  const run = dispatchWorkerRun(runId);
-  return run ? spaceBotAnswerText(run) : "";
 }
 
 interface MentionPart {
@@ -1145,6 +1141,12 @@ async function confirmDelete() {
                       >
                         {{ sourceLabel(item) }}
                       </span>
+                      <span
+                        v-if="mentionsMe(item)"
+                        class="inline-flex items-center gap-0.5 px-1.5 h-[16px] rounded-[4px] bg-warn-soft text-warn text-[10px] fw-600"
+                      >
+                        @了你
+                      </span>
                       <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(item.startedAt) }}</span>
                       <span v-if="isRunStreaming(item)" class="inline-flex items-center gap-1.5 ml-0.5 text-[11px] text-ok fw-530">
                         <span class="w-[5px] h-[5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
@@ -1191,65 +1193,56 @@ async function confirmDelete() {
                           <span class="flex-none text-[10.5px] fw-600 text-warn">等待下方确认</span>
                         </div>
 
-                        <!-- Dispatch Attachment Card -->
+                        <!-- Compact Inline @Mention Relay Pills -->
                         <div
                           v-else-if="seg.kind === 'dispatch' && seg.dispatches.length"
-                          class="my-2 rounded-[9px] border border-solid border-line bg-surface/65 overflow-hidden"
+                          class="mt-2 mb-1 flex items-center gap-1.5 flex-wrap"
                         >
-                          <div class="px-3 py-1.5 flex items-center justify-between gap-2 text-[11.5px] fw-580 text-ink-2 border-0 border-b border-solid border-line/80 bg-hover/40">
-                            <span class="inline-flex items-center gap-1.5">
-                              <Icon icon="lucide:git-branch" :width="12" :height="12" class="text-ink-3" />
-                              <span>任务派发</span>
-                            </span>
-                            <span class="text-[10.5px] font-mono text-ink-3">{{ seg.dispatches.length }} 项子任务</span>
-                          </div>
-                          <div class="divide-y divide-line/60">
-                            <div
-                              v-for="(d, di) in seg.dispatches"
-                              :key="d.runId || di"
-                              class="px-2.5 py-1.5"
+                          <Tooltip
+                            v-for="(d, di) in seg.dispatches"
+                            :key="d.runId || di"
+                            :title="`${d.task}${dispatchWorkerRun(d.runId) ? '（点击跳转至回复）' : ''}`"
+                            :mouse-enter-delay="0.25"
+                          >
+                            <button
+                              type="button"
+                              class="inline-flex items-center gap-1.5 h-[26px] pl-1 pr-2 rounded-full border border-solid border-line bg-surface/80 text-[12px] text-ink-2 transition-colors duration-130"
+                              :class="dispatchWorkerRun(d.runId) ? 'cursor-pointer hover:bg-hover hover:border-line-strong hover:text-ink' : 'cursor-default'"
+                              @click="d.runId && dispatchWorkerRun(d.runId) && scrollToItemStart(d.runId, true)"
                             >
-                              <button
-                                type="button"
-                                class="w-full flex items-center gap-2 rounded-[6px] border-0 bg-transparent px-1 py-0.5 text-left cursor-pointer transition-colors hover:bg-hover/80"
-                                @click="toggleDispatch(d.runId)"
+                              <span class="w-[18px] h-[18px] rounded-full bg-modal border border-solid border-line grid place-items-center overflow-hidden flex-none">
+                                <BotAvatar :avatar="botAvatarOf(d.botId)" :name="d.botName" :size="16" :halo="false" />
+                              </span>
+                              <span class="fw-580 text-ink">@{{ d.botName }}</span>
+                              <span
+                                v-if="dispatchRunState(d.runId)"
+                                class="inline-flex items-center gap-1 text-[10.5px]"
+                                :class="
+                                  dispatchRunState(d.runId) === 'running'
+                                    ? 'text-ok'
+                                    : dispatchRunState(d.runId) === 'done'
+                                      ? 'text-ink-3'
+                                      : dispatchRunState(d.runId) === 'failed'
+                                        ? 'text-err'
+                                        : 'text-ink-3'
+                                "
                               >
-                                <span class="w-[20px] h-[20px] rounded-[5px] bg-modal border border-solid border-line grid place-items-center flex-none">
-                                  <BotAvatar :avatar="botAvatarOf(d.botId)" :name="d.botName" :size="17" :halo="false" />
-                                </span>
-                                <span class="text-[12px] fw-600 text-ink flex-none">@{{ d.botName }}</span>
-                                <span class="text-[12px] text-ink-2 min-w-0 flex-1 truncate">{{ d.task }}</span>
-                                <span
-                                  v-if="dispatchRunState(d.runId)"
-                                  class="flex-none text-[10px] fw-600 px-1.5 py-[1px] rounded-[4px]"
+                                <i
+                                  class="w-[5px] h-[5px] rounded-full"
                                   :class="
                                     dispatchRunState(d.runId) === 'running'
-                                      ? 'text-ok bg-ok-soft'
+                                      ? 'bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite]'
                                       : dispatchRunState(d.runId) === 'done'
-                                        ? 'text-ok bg-ok-soft/60'
+                                        ? 'bg-ok/70'
                                         : dispatchRunState(d.runId) === 'failed'
-                                          ? 'text-err bg-err-soft'
-                                          : 'text-ink-3 bg-hover'
+                                          ? 'bg-err'
+                                          : 'bg-ink-3/50'
                                   "
-                                >
-                                  {{ dispatchStateLabel[dispatchRunState(d.runId)!] }}
-                                </span>
-                                <Icon
-                                  v-if="dispatchWorkerRun(d.runId)"
-                                  :icon="d.runId && expandedDispatch[d.runId] ? 'lucide:chevron-down' : 'lucide:chevron-right'"
-                                  :width="12"
-                                  :height="12"
-                                  class="text-ink-3 flex-none"
                                 />
-                              </button>
-                              <div
-                                v-if="d.runId && expandedDispatch[d.runId] && dispatchWorkerRun(d.runId)"
-                                class="mt-1.5 ml-[28px] pl-2.5 py-1 border-0 border-l-2 border-solid border-line text-[12.5px] leading-relaxed text-ink-2 whitespace-pre-wrap break-words selectable"
-                              >
-                                {{ workerReplyText(d.runId) || (dispatchRunState(d.runId) === "running" ? "执行中…" : "（无正文输出）") }}
-                              </div>
-                            </div>
-                          </div>
+                                <span>{{ dispatchStateLabel[dispatchRunState(d.runId)!] }}</span>
+                              </span>
+                            </button>
+                          </Tooltip>
                         </div>
 
                         <div
