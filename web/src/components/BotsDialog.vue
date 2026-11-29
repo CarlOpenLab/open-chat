@@ -12,14 +12,17 @@ import {
   SyncOutlined,
   UploadOutlined,
 } from "@antdv-next/icons";
-import { Button, Input, Modal, Popover, Select, Tooltip, message } from "antdv-next";
+import { Icon } from "@iconify/vue";
+import { App, Button, Input, Modal, Popover, Select, Switch, Tooltip, message } from "antdv-next";
 import { computed, ref, watch } from "vue";
 import { api, inApp } from "../api";
 import { getBotPreset, makeBotAvatar, randomBotAvatar, resolveBotAvatar } from "../botAvatar";
+import { describeSchedule } from "../botSchedule";
 import { openBotChat, probeModels, refreshAgents, saveSettings, select, store } from "../store";
 import type { Bot, BotFiles, ConfigSelectOption, Meta } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotAvatarPicker from "./BotAvatarPicker.vue";
+import BotSchedulePicker from "./BotSchedulePicker.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 
 const props = defineProps<{
@@ -29,6 +32,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   "update:open": [boolean];
 }>();
+
+const { modal } = App.useApp();
 
 const DEFAULT_MEMORY = `# 长期记忆
 
@@ -55,8 +60,19 @@ const savingBot = ref(false);
 const openingChat = ref(false);
 const deleteTarget = ref<Bot | null>(null);
 const avatarInputRef = ref<HTMLInputElement | null>(null);
+const railFilter = ref("");
 
 const bots = computed<Bot[]>(() => store.settings?.bots ?? []);
+const filteredBots = computed<Bot[]>(() => {
+  const q = railFilter.value.trim().toLowerCase();
+  if (!q) return bots.value;
+  return bots.value.filter(
+    (b) =>
+      b.name.toLowerCase().includes(q) ||
+      (b.description ?? "").toLowerCase().includes(q) ||
+      botAgentName(b.agentId).toLowerCase().includes(q),
+  );
+});
 
 const enabledAgents = computed(() =>
   [...store.agents]
@@ -90,11 +106,28 @@ const isDirty = computed(() => {
   return makeSnapshot() !== origSnapshot.value;
 });
 
+function guardUnsaved(onProceed: () => void) {
+  if (!isDirty.value) {
+    onProceed();
+    return;
+  }
+  modal.confirm({
+    centered: true,
+    title: "放弃未保存的更改？",
+    content: `Bot「${draft.value?.name || "当前配置"}」有尚未保存的修改，切换将丢失这些更改。`,
+    okText: "放弃更改",
+    cancelText: "继续编辑",
+    okButtonProps: { danger: true },
+    onOk: () => onProceed(),
+  });
+}
+
 watch(
   () => props.open,
   (open) => {
     if (!open) return;
     void refreshAgents();
+    railFilter.value = "";
     const initial = store.botsInitialMode;
     const targetBotId = store.botsInitialBotId;
     store.botsInitialMode = "list";
@@ -138,6 +171,24 @@ const draftAvatarSummary = computed(() => {
   if (resolved.kind === "text") return `表情 ${resolved.text}`;
   const preset = getBotPreset(resolved.spec);
   return preset ? `${preset.name.zh} · ${preset.desc.zh}` : "Aora Bot 角色";
+});
+
+const scheduleEnabled = computed<boolean>({
+  get: () => Boolean(draft.value?.enabled && draft.value?.schedule?.trim()),
+  set: (v: boolean) => {
+    if (!draft.value) return;
+    if (v) {
+      draft.value.enabled = true;
+      if (!draft.value.schedule?.trim()) draft.value.schedule = "0 9 * * *";
+    } else {
+      draft.value.schedule = "";
+    }
+  },
+});
+
+const scheduleSummary = computed(() => {
+  if (!scheduleEnabled.value || !draft.value?.schedule) return "未开启";
+  return describeSchedule(draft.value.schedule);
 });
 
 function rollAvatar() {
@@ -292,13 +343,22 @@ function startCreate(fromList = false) {
     schedule: "",
     prompt: "",
     enabled: true,
-    autoAllow: true, // default: full permission
+    autoAllow: true,
   };
   draftSoul.value = "";
   draftMemory.value = DEFAULT_MEMORY;
   botFiles.value = null;
   origSnapshot.value = "";
   if (agentId) void probeModels(agentId, "");
+}
+
+function onClickCreateFromList() {
+  guardUnsaved(() => startCreate(true));
+}
+
+function onClickSelectBot(bot: Bot) {
+  if (!creating.value && selectedId.value === bot.id) return;
+  guardUnsaved(() => void selectBot(bot));
 }
 
 async function selectBot(bot: Bot, initialTab: EditDocTab = "soul") {
@@ -320,7 +380,6 @@ async function reloadBotFiles(botId: string) {
   loadingFiles.value = true;
   try {
     const f = await api.getBotFiles(botId);
-    // Ignore stale response if user switched to another bot mid-load
     if (selectedId.value !== botId || creating.value) return;
     botFiles.value = f;
     draftSoul.value = f.soul;
@@ -473,7 +532,7 @@ async function revealBotDir() {
 <template>
   <Modal
     :open="props.open"
-    :width="creating ? 540 : 780"
+    :width="creating ? 560 : 800"
     :footer="null"
     :closable="false"
     wrap-class-name="oc-settings-modal"
@@ -482,55 +541,93 @@ async function revealBotDir() {
   >
     <div
       class="flex w-full overflow-hidden"
-      :class="creating ? 'max-h-[min(82dvh,640px)]' : 'h-[min(76dvh,600px)] min-h-[470px]'"
+      :class="creating ? 'max-h-[min(84dvh,660px)]' : 'h-[min(80dvh,640px)] min-h-[480px]'"
     >
-      <!-- Left Bots Rail (only shown when viewing/managing existing Bots) -->
+      <!-- Left Bots Rail -->
       <aside
         v-if="!creating"
-        class="w-[204px] flex-none bg-hover border-0 border-r border-solid border-line flex flex-col p-2.5 select-none"
+        class="w-[216px] flex-none bg-hover/35 border-0 border-r border-solid border-line flex flex-col select-none"
       >
-        <nav class="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1" aria-label="Bot 列表">
+        <div class="flex-none px-3.5 pt-3.5 pb-2 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5">
+            <span class="text-[12.5px] fw-600 text-ink">AI Bots</span>
+            <span class="text-[10.5px] font-mono text-ink-3 px-1.5 rounded-full bg-hover">{{ bots.length }}</span>
+          </div>
+          <Tooltip title="新建 Bot">
+            <button
+              type="button"
+              class="w-6 h-6 rounded-[7px] border border-solid border-line bg-modal text-ink-2 inline-grid place-items-center cursor-pointer transition-colors hover:border-line-strong hover:text-ink"
+              aria-label="新建 Bot"
+              @click="onClickCreateFromList"
+            >
+              <PlusOutlined class="text-[11px]" />
+            </button>
+          </Tooltip>
+        </div>
+
+        <div v-if="bots.length > 5" class="flex-none px-2.5 pb-2">
+          <Input
+            v-model:value="railFilter"
+            size="small"
+            allow-clear
+            placeholder="筛选 Bot…"
+          />
+        </div>
+
+        <nav class="flex-1 min-h-0 overflow-y-auto px-2.5 pb-2.5 flex flex-col gap-1" aria-label="Bot 列表">
           <button
-            v-for="b in bots"
+            v-for="b in filteredBots"
             :key="b.id"
             type="button"
-            class="w-full px-2 py-2 border-0 rounded-[9px] flex items-center gap-2.5 text-left cursor-pointer transition-all duration-140"
+            class="w-full px-2 py-2 border-0 rounded-[9px] flex items-center gap-2.5 text-left cursor-pointer transition-all duration-130"
             :class="
               selectedId === b.id
                 ? 'bg-modal text-ink shadow-card'
-                : 'bg-transparent text-ink-2 hover:bg-active hover:text-ink'
+                : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'
             "
             :aria-current="selectedId === b.id ? 'page' : undefined"
-            @click="selectBot(b)"
+            @click="onClickSelectBot(b)"
           >
             <div class="relative flex-none">
-              <BotAvatar
-                :avatar="b.avatar"
-                :name="b.name"
-                :size="28"
-                :state="activeRunOf(b.id) ? 'working' : 'idle'"
-                class="rounded-full"
-              />
+              <span class="w-[30px] h-[30px] rounded-[8px] bg-surface border border-solid border-line grid place-items-center">
+                <BotAvatar
+                  :avatar="b.avatar"
+                  :name="b.name"
+                  :size="25"
+                  :state="activeRunOf(b.id) ? 'working' : 'idle'"
+                  :halo="false"
+                />
+              </span>
               <span
                 v-if="activeRunOf(b.id)"
-                class="absolute -right-0.5 -bottom-0.5 w-2.5 h-2.5 rounded-full bg-ok border-2 border-solid border-modal"
+                class="absolute -right-[2px] -bottom-[2px] w-2.5 h-2.5 rounded-full bg-ok border-2 border-solid border-modal"
                 title="运行中"
               />
             </div>
             <div class="min-w-0 flex-1">
-              <div class="text-[12.5px] truncate" :class="selectedId === b.id ? 'fw-580 text-ink' : 'fw-520'">
-                {{ b.name }}
+              <div class="flex items-center gap-1 min-w-0">
+                <span class="text-[12.5px] truncate" :class="selectedId === b.id ? 'fw-600 text-ink' : 'fw-530'">
+                  {{ b.name }}
+                </span>
+                <Icon
+                  v-if="b.enabled && b.schedule"
+                  icon="lucide:clock"
+                  :width="10.5"
+                  :height="10.5"
+                  class="text-ok flex-none"
+                  title="已开启定时巡检"
+                />
               </div>
-              <div class="text-[11px] text-ink-3 truncate mt-[1px]">{{ botAgentName(b.agentId) }}</div>
+              <div class="text-[10.5px] text-ink-3 truncate mt-[1px]">{{ b.description || botAgentName(b.agentId) }}</div>
             </div>
           </button>
         </nav>
 
-        <div class="pt-2.5 mt-2 border-0 border-t border-solid border-line">
+        <div class="flex-none p-2.5 border-0 border-t border-solid border-line">
           <button
             type="button"
-            class="w-full h-[30px] px-2.5 rounded-[8px] border border-solid border-line bg-modal/70 text-ink-2 text-[12px] fw-530 flex items-center justify-center gap-1.5 cursor-pointer transition-colors hover:bg-modal hover:border-line-strong hover:text-ink"
-            @click="startCreate(true)"
+            class="w-full h-[30px] px-2.5 rounded-[8px] border border-solid border-line bg-modal/80 text-ink-2 text-[12px] fw-540 flex items-center justify-center gap-1.5 cursor-pointer transition-colors hover:bg-modal hover:border-line-strong hover:text-ink"
+            @click="onClickCreateFromList"
           >
             <PlusOutlined class="text-[11px]" />
             <span>新建 Bot</span>
@@ -555,28 +652,30 @@ async function revealBotDir() {
               </button>
               <div class="min-w-0">
                 <div class="text-[14px] font-semibold text-ink leading-tight">新建 Bot</div>
-                <div class="text-[11.5px] text-ink-3 mt-[1px]">配置头像、名称、职责与默认 Agent</div>
+                <div class="text-[11px] text-ink-3 mt-[1px]">定制专属角色、默认 Agent、人设与定时巡检</div>
               </div>
             </template>
             <template v-else-if="draft">
-              <BotAvatar :avatar="draft.avatar" :name="draft.name" :size="26" class="rounded-full flex-none" />
+              <span class="w-[30px] h-[30px] rounded-[8px] bg-hover border border-solid border-line grid place-items-center flex-none">
+                <BotAvatar :avatar="draft.avatar" :name="draft.name" :size="24" :halo="false" />
+              </span>
               <div class="min-w-0">
                 <div class="flex items-center gap-2">
                   <span class="text-[14px] font-semibold text-ink truncate">{{ draft.name || "Bot" }}</span>
                   <span
                     v-if="isDirty"
-                    class="inline-flex items-center gap-1 text-[11px] text-warn flex-none"
+                    class="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-warn-soft text-[10.5px] fw-560 text-warn flex-none"
                   >
                     <i class="w-1.5 h-1.5 rounded-full bg-warn" /> 未保存
                   </span>
                 </div>
-                <div class="flex items-center gap-1.5 text-[11.5px] text-ink-3 mt-[1px]">
+                <div class="flex items-center gap-1.5 text-[11px] text-ink-3 mt-[1px]">
                   <span>{{ botAgentName(draft.agentId) }}</span>
                   <template v-if="selectedId && latestRunOf(selectedId)">
                     <span>·</span>
                     <button
                       type="button"
-                      class="border-0 bg-transparent p-0 text-ink-2 text-[11.5px] cursor-pointer hover:text-ink hover:underline underline-offset-2"
+                      class="border-0 bg-transparent p-0 text-ink-2 text-[11px] cursor-pointer hover:text-ink hover:underline underline-offset-2"
                       @click="openRun(latestRunOf(selectedId!)!)"
                     >
                       最近会话 ({{ botRunsOf(selectedId).length }})
@@ -616,103 +715,105 @@ async function revealBotDir() {
         </header>
 
         <!-- Scrollable Form Body -->
-        <div v-if="draft" class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-4">
-          <!-- Avatar + Name -->
-          <div class="flex items-center gap-4">
-            <div class="relative flex-none">
-              <Popover
-                v-model:open="avatarPickerOpen"
-                trigger="click"
-                placement="bottomLeft"
-                :arrow="false"
-              >
-                <template #content>
-                  <BotAvatarPicker
-                    :avatar="draft.avatar"
-                    :name="draft.name || 'Bot'"
-                    @select="onSelectAoraAvatar"
-                    @upload="
-                      avatarPickerOpen = false;
-                      avatarInputRef?.click();
-                    "
-                  />
-                </template>
-                <Tooltip title="点击定制角色外观（71 角色 / 配色 / 脸型 / 画风）" :mouse-enter-delay="0.35">
-                  <button
-                    type="button"
-                    class="relative w-[64px] h-[64px] rounded-full border-0 bg-transparent inline-flex items-center justify-center cursor-pointer overflow-visible transition-transform duration-150 p-0 hover:scale-[1.03]"
-                    aria-label="定制 Bot 头像"
-                  >
-                    <BotAvatar
-                      ref="previewAvatarRef"
+        <div v-if="draft" class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-3.5">
+          <!-- Card 1: Identity (Avatar + Name + Specialty) -->
+          <div class="rounded-[12px] border border-solid border-line bg-hover/30 p-4 flex flex-col gap-3.5">
+            <div class="flex items-center gap-4">
+              <div class="relative flex-none">
+                <Popover
+                  v-model:open="avatarPickerOpen"
+                  trigger="click"
+                  placement="bottomLeft"
+                  :arrow="false"
+                >
+                  <template #content>
+                    <BotAvatarPicker
                       :avatar="draft.avatar"
                       :name="draft.name || 'Bot'"
-                      :size="64"
-                      :state="creating ? 'happy' : 'idle'"
-                      animated
-                      interactive
+                      @select="onSelectAoraAvatar"
+                      @upload="
+                        avatarPickerOpen = false;
+                        avatarInputRef?.click();
+                      "
                     />
-                  </button>
-                </Tooltip>
-              </Popover>
-            </div>
+                  </template>
+                  <Tooltip title="点击定制角色外观（71 角色 / 配色 / 脸型 / 画风）" :mouse-enter-delay="0.35">
+                    <button
+                      type="button"
+                      class="relative w-[64px] h-[64px] rounded-[16px] border border-solid border-line bg-modal inline-flex items-center justify-center cursor-pointer overflow-visible transition-transform duration-150 p-0 hover:scale-[1.03] shadow-card"
+                      aria-label="定制 Bot 头像"
+                    >
+                      <BotAvatar
+                        ref="previewAvatarRef"
+                        :avatar="draft.avatar"
+                        :name="draft.name || 'Bot'"
+                        :size="56"
+                        :state="creating ? 'happy' : 'idle'"
+                        animated
+                        interactive
+                        :halo="false"
+                      />
+                    </button>
+                  </Tooltip>
+                </Popover>
+              </div>
 
-            <div class="flex-1 min-w-0 flex flex-col gap-1.5">
-              <label class="text-[12px] fw-550 text-ink-2">
-                名称 <span class="text-err">*</span>
-              </label>
-              <Input
-                v-model:value="draft.name"
-                placeholder="给 Bot 起个名字，如：bug排查、代码审查…"
-                class="!text-[14px] fw-560"
-              />
-              <div class="flex items-center gap-2 text-[11px] text-ink-3 min-w-0">
-                <span class="truncate flex-1 min-w-0">{{ draftAvatarSummary }}</span>
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-1 h-[22px] px-1.5 rounded-[6px] border-0 bg-transparent text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink active:scale-95"
-                  aria-label="随机换一个角色"
-                  @click="rollAvatar"
-                >
-                  <SyncOutlined class="text-[11px]" />
-                  <span>随机</span>
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-1 h-[22px] px-1.5 rounded-[6px] border-0 bg-transparent text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
-                  @click="avatarPickerOpen = !avatarPickerOpen"
-                >
-                  <SmileOutlined class="text-[11px]" />
-                  <span>定制</span>
-                </button>
-                <button
-                  type="button"
-                  class="inline-flex items-center gap-1 h-[22px] px-1.5 rounded-[6px] border-0 bg-transparent text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
-                  @click="avatarInputRef?.click()"
-                >
-                  <UploadOutlined class="text-[11px]" />
-                  <span>上传</span>
-                </button>
+              <div class="flex-1 min-w-0 flex flex-col gap-1.5">
+                <label class="text-[12px] fw-580 text-ink">
+                  名称 <span class="text-err">*</span>
+                </label>
+                <Input
+                  v-model:value="draft.name"
+                  placeholder="给 Bot 起个名字，如：代码审查、前端专家、排障助手…"
+                  class="!text-[13.5px] fw-560"
+                />
+                <div class="flex items-center gap-1.5 text-[11px] text-ink-3 min-w-0">
+                  <span class="truncate flex-1 min-w-0">{{ draftAvatarSummary }}</span>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 h-[22px] px-1.5 rounded-[6px] border border-solid border-line bg-modal text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:border-line-strong hover:text-ink active:scale-95"
+                    aria-label="随机换一个角色"
+                    @click="rollAvatar"
+                  >
+                    <SyncOutlined class="text-[10.5px]" />
+                    <span>随机</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 h-[22px] px-1.5 rounded-[6px] border border-solid border-line bg-modal text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:border-line-strong hover:text-ink"
+                    @click="avatarPickerOpen = !avatarPickerOpen"
+                  >
+                    <SmileOutlined class="text-[10.5px]" />
+                    <span>定制</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 h-[22px] px-1.5 rounded-[6px] border border-solid border-line bg-modal text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:border-line-strong hover:text-ink"
+                    @click="avatarInputRef?.click()"
+                  >
+                    <UploadOutlined class="text-[10.5px]" />
+                    <span>上传</span>
+                  </button>
+                </div>
               </div>
             </div>
+
+            <div class="flex flex-col gap-1.5">
+              <label class="text-[12px] fw-580 text-ink flex items-center justify-between gap-2">
+                <span>专长简介</span>
+                <span class="text-[10.5px] fw-400 text-ink-3">用于协作空间花名册，帮助超管精准派发任务</span>
+              </label>
+              <Input
+                v-model:value="draft.description"
+                :maxlength="80"
+                placeholder="一句话说明擅长什么，如：专注 Vue 前端交互与样式优化"
+              />
+            </div>
           </div>
 
-          <!-- One-line Specialty Description (used in Space ROSTER.md) -->
-          <div class="flex flex-col gap-1.5">
-            <label class="text-[12.5px] fw-560 text-ink flex items-center justify-between">
-              <span>专长简介</span>
-              <span class="text-[11px] fw-400 text-ink-3">用于协作空间花名册，帮助 Lead 精准派发任务</span>
-            </label>
-            <Input
-              v-model:value="draft.description"
-              :maxlength="80"
-              placeholder="一句话说明擅长什么，如：专注 Vue 前端交互与样式优化"
-            />
-          </div>
-
-          <!-- Default Agent -->
-          <div class="flex flex-col gap-2">
-            <label class="text-[12.5px] fw-560 text-ink">
+          <!-- Card 2: Agent Engine -->
+          <div class="rounded-[12px] border border-solid border-line bg-hover/30 p-4 flex flex-col gap-2.5">
+            <label class="text-[12px] fw-580 text-ink">
               默认 Agent <span class="text-err">*</span>
             </label>
             <div class="flex flex-wrap gap-1.5">
@@ -723,9 +824,9 @@ async function revealBotDir() {
                 class="inline-flex items-center gap-1.5 h-[30px] px-2.5 rounded-[8px] border border-solid text-[12px] cursor-pointer transition-all duration-130"
                 :class="
                   draft.agentId === a.id
-                    ? 'border-ink-solid bg-active text-ink fw-580 shadow-card'
+                    ? 'border-ink-solid bg-modal text-ink fw-580 shadow-card'
                     : a.available
-                      ? 'border-line bg-hover text-ink-2 hover:border-line-strong hover:text-ink'
+                      ? 'border-line bg-modal/60 text-ink-2 hover:border-line-strong hover:text-ink'
                       : 'border-dashed border-line bg-transparent text-ink-3 opacity-60 hover:opacity-100'
                 "
                 @click="draft.agentId = a.id"
@@ -737,84 +838,124 @@ async function revealBotDir() {
             </div>
           </div>
 
-          <!-- Create: Role & Responsibilities -->
-          <div v-if="creating" class="flex flex-col gap-1.5">
-            <label class="text-[12.5px] fw-560 text-ink">角色与职责</label>
-            <Input.TextArea
-              v-model:value="draftSoul"
-              :auto-size="{ minRows: 4, maxRows: 7 }"
-              placeholder="描述这个 Bot 的角色、擅长什么、以及边界要求（可留空，后续随时调整）"
-            />
-          </div>
+          <!-- Card 3: SOUL.md & MEMORY.md -->
+          <div class="rounded-[12px] border border-solid border-line bg-hover/30 p-4 flex flex-col gap-2">
+            <template v-if="creating">
+              <label class="text-[12px] fw-580 text-ink">角色与职责 (SOUL.md)</label>
+              <Input.TextArea
+                v-model:value="draftSoul"
+                :auto-size="{ minRows: 4, maxRows: 7 }"
+                placeholder="描述这个 Bot 的角色、擅长什么、以及边界要求（可留空，后续随时调整）"
+              />
+            </template>
 
-          <!-- Detail/Edit: SOUL.md & MEMORY.md -->
-          <div v-else class="flex flex-col gap-1.5">
-            <div class="flex items-center justify-between gap-2">
-              <div class="inline-flex items-center gap-[2px] p-[2px] rounded-[8px] bg-hover border border-solid border-line">
-                <button
-                  type="button"
-                  class="h-[24px] px-2.5 border-0 rounded-[6px] text-[11.5px] cursor-pointer transition-colors"
-                  :class="editDocTab === 'soul' ? 'bg-ink-solid text-ink-inv fw-560' : 'bg-transparent text-ink-2 hover:text-ink'"
-                  @click="editDocTab = 'soul'"
-                >
-                  角色与职责 (SOUL.md)
-                </button>
-                <button
-                  type="button"
-                  class="h-[24px] px-2.5 border-0 rounded-[6px] text-[11.5px] cursor-pointer transition-colors"
-                  :class="editDocTab === 'memory' ? 'bg-ink-solid text-ink-inv fw-560' : 'bg-transparent text-ink-2 hover:text-ink'"
-                  @click="editDocTab = 'memory'"
-                >
-                  长期记忆 (MEMORY.md)
-                </button>
-              </div>
-
-              <div v-if="botFiles" class="flex items-center gap-1 flex-none">
-                <Tooltip title="从磁盘重新读取">
+            <template v-else>
+              <div class="flex items-center justify-between gap-2">
+                <div class="inline-flex items-center gap-[2px] p-[2px] rounded-[8px] bg-modal border border-solid border-line">
                   <button
                     type="button"
-                    class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-3 text-[11px] cursor-pointer px-1.5 py-0.5 rounded hover:bg-hover hover:text-ink"
-                    :disabled="loadingFiles"
-                    @click="reloadBotFiles(botFiles.botId)"
+                    class="h-[24px] px-2.5 border-0 rounded-[6px] text-[11.5px] cursor-pointer transition-colors"
+                    :class="editDocTab === 'soul' ? 'bg-ink-solid text-ink-inv fw-560' : 'bg-transparent text-ink-2 hover:text-ink'"
+                    @click="editDocTab = 'soul'"
                   >
-                    <ReloadOutlined :spin="loadingFiles" /> 刷新
+                    角色与职责 (SOUL.md)
                   </button>
-                </Tooltip>
-                <Tooltip v-if="inApp" :title="botFiles.dir">
                   <button
                     type="button"
-                    class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-3 text-[11px] cursor-pointer px-1.5 py-0.5 rounded hover:bg-hover hover:text-ink"
-                    @click="revealBotDir"
+                    class="h-[24px] px-2.5 border-0 rounded-[6px] text-[11.5px] cursor-pointer transition-colors"
+                    :class="editDocTab === 'memory' ? 'bg-ink-solid text-ink-inv fw-560' : 'bg-transparent text-ink-2 hover:text-ink'"
+                    @click="editDocTab = 'memory'"
                   >
-                    <FolderOpenOutlined /> 打开目录
+                    长期记忆 (MEMORY.md)
                   </button>
-                </Tooltip>
-              </div>
-            </div>
+                </div>
 
-            <Input.TextArea
-              v-if="editDocTab === 'soul'"
-              v-model:value="draftSoul"
-              class="font-mono text-[12px]"
-              :disabled="loadingFiles"
-              :auto-size="{ minRows: 5, maxRows: 9 }"
-              placeholder="角色职责、边界与审批原则…"
-            />
-            <Input.TextArea
-              v-else
-              v-model:value="draftMemory"
-              class="font-mono text-[12px]"
-              :disabled="loadingFiles"
-              :auto-size="{ minRows: 5, maxRows: 9 }"
-              placeholder="跨会话保留的项目路径、偏好与结论…"
-            />
+                <div v-if="botFiles" class="flex items-center gap-1 flex-none">
+                  <Tooltip title="从磁盘重新读取">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-3 text-[11px] cursor-pointer px-1.5 py-0.5 rounded hover:bg-hover hover:text-ink"
+                      :disabled="loadingFiles"
+                      @click="reloadBotFiles(botFiles.botId)"
+                    >
+                      <ReloadOutlined :spin="loadingFiles" /> 刷新
+                    </button>
+                  </Tooltip>
+                  <Tooltip v-if="inApp" :title="botFiles.dir">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-3 text-[11px] cursor-pointer px-1.5 py-0.5 rounded hover:bg-hover hover:text-ink"
+                      @click="revealBotDir"
+                    >
+                      <FolderOpenOutlined /> 打开目录
+                    </button>
+                  </Tooltip>
+                </div>
+              </div>
+
+              <Input.TextArea
+                v-if="editDocTab === 'soul'"
+                v-model:value="draftSoul"
+                class="font-mono text-[12px]"
+                :disabled="loadingFiles"
+                :auto-size="{ minRows: 5, maxRows: 9 }"
+                placeholder="角色职责、边界与审批原则…"
+              />
+              <Input.TextArea
+                v-else
+                v-model:value="draftMemory"
+                class="font-mono text-[12px]"
+                :disabled="loadingFiles"
+                :auto-size="{ minRows: 5, maxRows: 9 }"
+                placeholder="跨会话保留的项目路径、偏好与结论…"
+              />
+            </template>
           </div>
 
-          <!-- Advanced Settings (collapsed by default: Model + Permission, defaults to Agent default + Full permission) -->
-          <details class="oc-disclosure rounded-[10px] border border-solid border-line bg-hover px-3 py-2.5">
+          <!-- Disclosure 1: Scheduled Patrol (BotSchedulePicker) -->
+          <details class="oc-disclosure rounded-[12px] border border-solid border-line bg-hover/30 px-4 py-3">
             <summary class="text-[12px] text-ink-2">
               <DownOutlined class="oc-disclosure-chevron text-[10px] text-ink-3 flex-none" />
-              <span class="fw-550">高级配置</span>
+              <span class="fw-580 text-ink">定时巡检</span>
+              <span
+                class="text-[11px] ml-1.5 truncate"
+                :class="scheduleEnabled ? 'text-ok fw-530' : 'text-ink-3'"
+              >
+                {{ scheduleSummary }}
+              </span>
+            </summary>
+
+            <div class="pt-3 mt-2.5 border-0 border-t border-solid border-line flex flex-col gap-3">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <div class="text-[12px] fw-540 text-ink">启用定时触发</div>
+                  <div class="text-[11px] text-ink-3">按设定周期自动唤醒该 Bot 并执行巡检提示词</div>
+                </div>
+                <Switch v-model:checked="scheduleEnabled" size="small" />
+              </div>
+
+              <template v-if="scheduleEnabled">
+                <BotSchedulePicker
+                  :value="draft.schedule || '0 9 * * *'"
+                  @update:value="(v: string) => { if (draft) draft.schedule = v; }"
+                />
+                <div class="flex flex-col gap-1">
+                  <label class="text-[11.5px] fw-550 text-ink-2">定时触发提示词</label>
+                  <Input.TextArea
+                    v-model:value="draft.prompt"
+                    :auto-size="{ minRows: 2, maxRows: 4 }"
+                    placeholder="每次定时唤醒时发给 Bot 的指令，如：检查仓库最近的 PR 并总结风险"
+                  />
+                </div>
+              </template>
+            </div>
+          </details>
+
+          <!-- Disclosure 2: Advanced Settings (Model + Permission) -->
+          <details class="oc-disclosure rounded-[12px] border border-solid border-line bg-hover/30 px-4 py-3">
+            <summary class="text-[12px] text-ink-2">
+              <DownOutlined class="oc-disclosure-chevron text-[10px] text-ink-3 flex-none" />
+              <span class="fw-580 text-ink">模型与权限</span>
               <span class="text-[11px] text-ink-3 ml-1.5 truncate">{{ advancedSummary }}</span>
             </summary>
 
@@ -890,7 +1031,7 @@ async function revealBotDir() {
           v-else-if="draft"
           class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-between gap-2 bg-modal"
         >
-          <span class="text-[11.5px] text-ink-3 truncate">SOUL.md 与 MEMORY.md 保存在本地 Bot 目录</span>
+          <span class="text-[11px] text-ink-3 truncate">SOUL.md 与 MEMORY.md 保存在本地 Bot 目录</span>
           <div class="flex items-center gap-2 flex-none">
             <Button v-if="isDirty" size="small" @click="resetEdits">重置</Button>
             <Button size="small" type="primary" :loading="savingBot" :disabled="!isDirty" @click="saveDraft(false)">

@@ -363,7 +363,7 @@ export const activeSpaceMembersLive = computed<SpaceMemberLive[]>(() => {
     const a = store.agents.find((x) => x.id === sp.leaderAgentId);
     out.push({
       botId: LEADER_BOT_ID,
-      botName: sp.leaderName || "Leader",
+      botName: sp.leaderName || "超管",
       agentId: sp.leaderAgentId,
       agentName: a?.name || sp.leaderAgentId,
       isLead: true,
@@ -1163,6 +1163,22 @@ export async function renameSpaceSession(spaceId: string, sessionId: string, nam
   await loadSpace(spaceId, sessionId);
 }
 
+export async function archiveSpaceSession(spaceId: string, sessionId: string, archived: boolean) {
+  await api.archiveSpaceSession(spaceId, sessionId, archived);
+  const sp = store.spaces[spaceId];
+  if (sp?.sessions) {
+    const target = sp.sessions.find((s) => s.id === sessionId);
+    if (target) target.archived = archived;
+    if (archived && store.activeSpaceId === spaceId && store.activeSpaceSessionId === sessionId) {
+      const next = sp.sessions.find((s) => !s.archived);
+      if (next) {
+        sp.activeSessionId = next.id;
+        await loadSpace(spaceId, next.id);
+      }
+    }
+  }
+}
+
 export async function deleteSpaceSession(spaceId: string, sessionId: string) {
   await api.deleteSpaceSession(spaceId, sessionId);
   const sp = store.spaces[spaceId];
@@ -1192,6 +1208,9 @@ export async function createSpace(input: SpaceInput) {
 export async function updateSpace(id: string, input: SpaceInput) {
   const sp = await api.updateSpace(id, input);
   store.spaces[sp.id] = sp;
+  if (store.activeSpaceId === id) {
+    void loadSpace(id, store.activeSpaceSessionId ?? undefined);
+  }
   return sp;
 }
 

@@ -27,6 +27,7 @@ import {
   isMac,
   newConversationInDir,
   openBotChat,
+  openBots,
   pin,
   popQueuedToDraft,
   remove,
@@ -213,7 +214,7 @@ function stripBotContextText(raw: string): string {
 }
 
 function openBotSettings() {
-  store.botsOpen = true;
+  openBots("list", meta.value.botId);
 }
 
 const scrollerItems = computed<MessageScrollerItem[]>(() =>

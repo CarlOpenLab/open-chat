@@ -438,6 +438,49 @@ func (s *spaceStore) renameSession(spaceID, sessionID, name string) (SpaceSessio
 	return SpaceSession{}, errors.New("协作会话不存在")
 }
 
+func (s *spaceStore) archiveSession(spaceID, sessionID string, archived bool) (SpaceSession, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss := s.loadSessionsLocked(spaceID)
+	var target *SpaceSession
+	activeCount := 0
+	for _, x := range ss {
+		if !x.Archived {
+			activeCount++
+		}
+		if x.ID == sessionID {
+			target = x
+		}
+	}
+	if target == nil {
+		return SpaceSession{}, errors.New("协作会话不存在")
+	}
+	if archived && !target.Archived && activeCount <= 1 {
+		return SpaceSession{}, errors.New("空间至少保留一个活跃会话")
+	}
+	target.Archived = archived
+	s.dirty["ss:"+spaceID] = true
+	if archived {
+		if sp, ok := s.spaces[spaceID]; ok && sp.ActiveSessionID == sessionID {
+			var next *SpaceSession
+			for _, x := range ss {
+				if x.Archived {
+					continue
+				}
+				if next == nil || x.UpdatedAt > next.UpdatedAt {
+					next = x
+				}
+			}
+			if next != nil {
+				sp.ActiveSessionID = next.ID
+				s.dirty["\x00index"] = true
+			}
+		}
+	}
+	s.schedule()
+	return *target, nil
+}
+
 func (s *spaceStore) deleteSession(spaceID, sessionID string) error {
 	s.mu.Lock()
 	ss := s.loadSessionsLocked(spaceID)
@@ -465,11 +508,23 @@ func (s *spaceStore) deleteSession(spaceID, sessionID string) error {
 	delete(s.dirty, "st:"+runKey)
 	s.dirty["ss:"+spaceID] = true
 	if sp, ok := s.spaces[spaceID]; ok && sp.ActiveSessionID == sessionID {
-		next := s.sessions[spaceID][0]
+		var next *SpaceSession
 		for _, x := range s.sessions[spaceID] {
-			if x.UpdatedAt > next.UpdatedAt {
+			if x.Archived {
+				continue
+			}
+			if next == nil || x.UpdatedAt > next.UpdatedAt {
 				next = x
 			}
+		}
+		if next == nil {
+			next = s.sessions[spaceID][0]
+			for _, x := range s.sessions[spaceID] {
+				if x.UpdatedAt > next.UpdatedAt {
+					next = x
+				}
+			}
+			next.Archived = false
 		}
 		sp.ActiveSessionID = next.ID
 	}
@@ -1334,9 +1389,14 @@ func (h *Host) resolveSpaceSession(sp Space, sessionID string) (SpaceSession, []
 	}
 	if sp.ActiveSessionID != "" {
 		for _, s := range sessions {
-			if s.ID == sp.ActiveSessionID {
+			if s.ID == sp.ActiveSessionID && !s.Archived {
 				return s, sessions, nil
 			}
+		}
+	}
+	for _, s := range sessions {
+		if !s.Archived {
+			return s, sessions, nil
 		}
 	}
 	return sessions[0], sessions, nil
@@ -3020,7 +3080,17 @@ func (h *Host) newSpaceSession(spaceID, name string) (SpaceSession, error) {
 	}
 	norm := strings.TrimSpace(name)
 	if norm == "" {
-		norm = fmt.Sprintf("会话 %d", len(sp.Sessions)+1)
+		used := make(map[string]bool, len(sp.Sessions))
+		for _, s := range sp.Sessions {
+			used[s.Name] = true
+		}
+		for n := 1; ; n++ {
+			cand := fmt.Sprintf("会话 %d", n)
+			if !used[cand] {
+				norm = cand
+				break
+			}
+		}
 	}
 	sess, err := h.spaces.createSession(spaceID, norm)
 	if err != nil {
@@ -3037,6 +3107,17 @@ func (h *Host) renameSpaceSession(spaceID, sessionID, name string) error {
 		return errors.New("会话名称不能为空")
 	}
 	if _, err := h.spaces.renameSession(spaceID, sessionID, name); err != nil {
+		return err
+	}
+	sp, _ := h.spaces.get(spaceID)
+	if sp.ID != "" {
+		h.pushSpaceMeta(sp)
+	}
+	return nil
+}
+
+func (h *Host) archiveSpaceSession(spaceID, sessionID string, archived bool) error {
+	if _, err := h.spaces.archiveSession(spaceID, sessionID, archived); err != nil {
 		return err
 	}
 	sp, _ := h.spaces.get(spaceID)

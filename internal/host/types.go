@@ -79,6 +79,7 @@ type SpaceSession struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Preview   string `json:"preview,omitempty"`
+	Archived  bool   `json:"archived,omitempty"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
 }

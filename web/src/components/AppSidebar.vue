@@ -19,6 +19,7 @@ import rawLucide from "@iconify-json/lucide/icons.json";
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   archiveSpace,
+  archiveSpaceSession,
   botById,
   deleteSpace,
   deleteSpaceSession,
@@ -1191,12 +1192,13 @@ function spaceMenuFor(sp: Space) {
       if (key === "settings") openSpaceDialog(sp.id);
       if (key === "pin") void pinSpace(sp.id, !sp.pinned);
       if (key === "archive") {
-        void archiveSpace(sp.id, !sp.archived).then(() => {
-          if (!sp.archived && store.activeSpaceId === sp.id) void selectSpace(null, false);
-          if (sp.archived && showArchivedSpaces.value && archivedSpacesCount.value === 0) {
+        const nextArchived = !sp.archived;
+        void archiveSpace(sp.id, nextArchived).then(() => {
+          if (nextArchived && store.activeSpaceId === sp.id) void selectSpace(null, false);
+          if (!nextArchived && showArchivedSpaces.value && archivedSpacesCount.value === 0) {
             showArchivedSpaces.value = false;
           }
-          message.success(sp.archived ? "已恢复" : "已归档");
+          message.success(nextArchived ? "已归档" : "已恢复");
         });
       }
       if (key === "delete") spaceToDelete.value = sp;
@@ -1219,6 +1221,7 @@ async function confirmDeleteSpaceItem() {
 // ------------------------------------------------------------ 空间会话列表（仿 Bot 模式展开）
 
 const expandedSpaceIds = ref<Set<string>>(new Set());
+const expandedArchivedSessionSpaces = ref<Set<string>>(new Set());
 
 function isSpaceExpanded(id: string): boolean {
   if (spaceSearch.value.trim()) return true;
@@ -1230,6 +1233,21 @@ function toggleSpaceRow(id: string) {
   if (next.has(id)) next.delete(id);
   else next.add(id);
   expandedSpaceIds.value = next;
+}
+
+function activeSpaceSessions(sp: Space) {
+  return (sp.sessions ?? []).filter((s) => !s.archived);
+}
+
+function archivedSpaceSessions(sp: Space) {
+  return (sp.sessions ?? []).filter((s) => Boolean(s.archived));
+}
+
+function toggleArchivedSpaceSessions(spaceId: string) {
+  const next = new Set(expandedArchivedSessionSpaces.value);
+  if (next.has(spaceId)) next.delete(spaceId);
+  else next.add(spaceId);
+  expandedArchivedSessionSpaces.value = next;
 }
 
 async function onSpaceRowClick(sp: Space) {
@@ -1252,6 +1270,24 @@ async function onNewSpaceSession(sp: Space) {
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   }
+}
+
+const spaceSessionToArchive = ref<{ spaceId: string; sessionId: string; name: string } | null>(null);
+
+async function onToggleArchiveSpaceSession(spaceId: string, sessionId: string, nextArchived: boolean) {
+  try {
+    await archiveSpaceSession(spaceId, sessionId, nextArchived);
+    message.success(nextArchived ? "已归档会话" : "已恢复会话");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+async function confirmArchiveSpaceSession() {
+  const target = spaceSessionToArchive.value;
+  spaceSessionToArchive.value = null;
+  if (!target) return;
+  await onToggleArchiveSpaceSession(target.spaceId, target.sessionId, true);
 }
 
 const spaceSessionToDelete = ref<{ spaceId: string; sessionId: string; name: string } | null>(null);
@@ -1591,10 +1627,12 @@ async function confirmDeleteSpaceSession() {
                 />
               </span>
               <div class="relative flex-none">
-                <BotAvatar :avatar="b.avatar" :name="b.name" :size="22" :state="botAvatarState(b.id)" class="rounded-full" />
+                <span class="w-[24px] h-[24px] rounded-[7px] bg-surface border border-solid border-line grid place-items-center">
+                  <BotAvatar :avatar="b.avatar" :name="b.name" :size="20" :state="botAvatarState(b.id)" :halo="false" />
+                </span>
                 <span
                   v-if="botLiveBadge(b.id)"
-                  class="absolute -right-[1px] -bottom-[1px] w-[6.5px] h-[6.5px] rounded-full border border-solid border-[var(--bg)]"
+                  class="absolute -right-[2px] -bottom-[2px] w-[7px] h-[7px] rounded-full border border-solid border-[var(--bg)]"
                   :class="botLiveBadge(b.id) === 'need' ? 'bg-warn' : 'bg-ok'"
                 />
               </div>
@@ -1735,113 +1773,133 @@ async function confirmDeleteSpaceSession() {
       </div>
 
       <div class="flex-1 min-h-0 overflow-y-auto px-2 pb-[10px]">
-        <div v-if="filteredSpaces.length > 0" class="flex flex-col gap-1">
-            <div v-for="sp in filteredSpaces" :key="sp.id" class="flex flex-col gap-[1px]">
+        <div v-if="filteredSpaces.length > 0" class="flex flex-col gap-1.5">
+          <div v-for="sp in filteredSpaces" :key="sp.id" class="flex flex-col gap-[2px]">
+            <!-- Space Group Header: Stacked Bot Avatars + Name -->
             <div
               role="button"
               tabindex="0"
-              class="group/sp relative px-2 py-2 rounded-[10px] flex flex-col gap-1.5 cursor-pointer select-none transition-all duration-140"
+              class="group/sp relative min-h-[34px] px-2 py-1.5 rounded-[9px] flex items-center gap-1.5 cursor-pointer select-none transition-colors duration-140"
               :class="
                 store.activeSpaceId === sp.id
-                  ? 'bg-active text-ink shadow-card'
+                  ? 'bg-hover/90 text-ink'
                   : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'
               "
               @click="onSpaceRowClick(sp)"
               @keydown.enter.prevent="onSpaceRowClick(sp)"
             >
-              <div class="flex items-center gap-1.5 min-w-0">
+              <span
+                class="w-[14px] h-[14px] inline-grid place-items-center text-ink-3 flex-none cursor-pointer hover:text-ink"
+                title="展开/收起会话列表"
+                @click.stop="toggleSpaceRow(sp.id)"
+              >
+                <Icon
+                  icon="lucide:chevron-down"
+                  :width="11"
+                  :height="11"
+                  class="oc-chevron"
+                  :class="{ 'is-open': isSpaceExpanded(sp.id) }"
+                />
+              </span>
+
+              <div class="flex items-center -space-x-[5px] flex-none">
+                <BotAvatar
+                  v-if="sp.leaderMode === 'agent' || (!sp.leaderMode && Boolean(sp.leaderAgentId))"
+                  :avatar="sp.leaderAvatar"
+                  :name="sp.leaderName || 'Leader'"
+                  :size="18"
+                  class="rounded-full border border-solid border-[var(--bg)]"
+                />
+                <BotAvatar
+                  v-for="bid in sp.memberBotIds.slice(0, 3)"
+                  :key="bid"
+                  :avatar="botById(bid)?.avatar"
+                  :name="botById(bid)?.name || bid"
+                  :size="18"
+                  class="rounded-full border border-solid border-[var(--bg)]"
+                />
                 <span
-                  class="w-[13px] h-[13px] inline-grid place-items-center text-ink-3 flex-none cursor-pointer hover:text-ink"
-                  title="展开会话列表"
-                  @click.stop="toggleSpaceRow(sp.id)"
+                  v-if="sp.memberBotIds.length > 3"
+                  class="w-[18px] h-[18px] rounded-full border border-solid border-[var(--bg)] bg-active text-ink-2 text-[9px] font-mono inline-grid place-items-center"
                 >
-                  <Icon
-                    icon="lucide:chevron-down"
-                    :width="11"
-                    :height="11"
-                    class="oc-chevron"
-                    :class="{ 'is-open': isSpaceExpanded(sp.id) }"
-                  />
+                  +{{ sp.memberBotIds.length - 3 }}
                 </span>
-                <div class="flex items-center -space-x-[5px] flex-none">
-                  <BotAvatar
-                    v-if="sp.leaderMode === 'agent' || (!sp.leaderMode && Boolean(sp.leaderAgentId))"
-                    :avatar="sp.leaderAvatar"
-                    :name="sp.leaderName || 'Leader'"
-                    :size="18"
-                    class="rounded-full border border-solid border-[var(--bg)]"
-                  />
-                  <BotAvatar
-                    v-for="bid in sp.memberBotIds.slice(0, 3)"
-                    :key="bid"
-                    :avatar="botById(bid)?.avatar"
-                    :name="botById(bid)?.name || bid"
-                    :size="18"
-                    class="rounded-full border border-solid border-[var(--bg)]"
-                  />
-                  <span
-                    v-if="sp.memberBotIds.length > 3"
-                    class="w-[18px] h-[18px] rounded-full border border-solid border-[var(--bg)] bg-active text-ink-2 text-[9px] font-mono inline-grid place-items-center"
+              </div>
+
+              <span class="flex-1 min-w-0 truncate text-[12.5px] fw-600" :class="store.activeSpaceId === sp.id ? 'text-ink' : ''">
+                {{ sp.name }}
+              </span>
+
+              <PushpinFilled v-if="sp.pinned" class="text-[10px] text-ink-3 flex-none" />
+
+              <!-- Compact Status Indicator (hides on hover to make room for actions) -->
+              <span
+                v-if="(sp.pending ?? 0) > 0"
+                class="w-[7px] h-[7px] rounded-full bg-warn animate-oc-pulse flex-none group-hover/sp:hidden"
+                title="有成员等待确认"
+              />
+              <span
+                v-else-if="sp.status === 'running'"
+                class="w-[7px] h-[7px] rounded-full bg-ok animate-oc-pulse flex-none group-hover/sp:hidden"
+                title="协作进行中"
+              />
+              <span
+                v-else-if="spaceOutcomeOf(sp) === 'unseen'"
+                class="w-[7px] h-[7px] rounded-full bg-ok flex-none group-hover/sp:hidden"
+                title="有新回复"
+              />
+
+              <div class="hidden group-hover/sp:flex items-center gap-[1px] flex-none">
+                <Tooltip title="新建会话" :mouse-enter-delay="0.3">
+                  <button
+                    type="button"
+                    class="w-5 h-5 rounded-[5px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer hover:bg-active hover:text-ink"
+                    aria-label="新建会话"
+                    @click.stop="onNewSpaceSession(sp)"
                   >
-                    +{{ sp.memberBotIds.length - 3 }}
-                  </span>
-                </div>
-
-                <span class="flex-1 min-w-0 truncate text-[12.5px] fw-560" :class="store.activeSpaceId === sp.id ? 'text-ink' : ''">
-                  {{ sp.name }}
-                </span>
-
-                <PushpinFilled v-if="sp.pinned" class="text-[10px] text-ink-3 flex-none" />
-
-                <!-- Live Status Pill -->
-                <span v-if="(sp.pending ?? 0) > 0" class="st-pill need">
-                  <i class="st-dot" />待确认
-                </span>
-                <span v-else-if="sp.status === 'running'" class="st-pill run">
-                  <i class="st-spin" />协作中
-                </span>
-                <span v-else-if="spaceOutcomeOf(sp) === 'unseen'" class="st-pill ok">已完成</span>
-
-                <div class="flex-none flex items-center gap-[1px] opacity-0 pointer-events-none group-hover/sp:opacity-100 group-hover/sp:pointer-events-auto transition-opacity duration-140">
-                  <Tooltip title="新建会话" :mouse-enter-delay="0.3">
-                    <button
-                      type="button"
-                      class="w-5 h-5 rounded-[5px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer hover:bg-active hover:text-ink"
-                      aria-label="新建会话"
-                      @click.stop="onNewSpaceSession(sp)"
-                    >
-                      <Icon icon="lucide:plus" :width="13" :height="13" />
-                    </button>
-                  </Tooltip>
-                  <Dropdown :menu="spaceMenuFor(sp)" :trigger="['click']" placement="bottomRight">
-                    <button
-                      type="button"
-                      class="w-5 h-5 rounded-[5px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer hover:bg-active hover:text-ink"
-                      aria-label="空间操作"
-                      @click.stop
-                    >
-                      <Icon icon="lucide:ellipsis" :width="13" :height="13" />
-                    </button>
-                  </Dropdown>
-                </div>
+                    <Icon icon="lucide:plus" :width="13" :height="13" />
+                  </button>
+                </Tooltip>
+                <Dropdown :menu="spaceMenuFor(sp)" :trigger="['click']" placement="bottomRight">
+                  <button
+                    type="button"
+                    class="w-5 h-5 rounded-[5px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer hover:bg-active hover:text-ink"
+                    aria-label="空间操作"
+                    @click.stop
+                  >
+                    <Icon icon="lucide:ellipsis" :width="13" :height="13" />
+                  </button>
+                </Dropdown>
               </div>
             </div>
 
+            <!-- Space Sessions List -->
             <div class="oc-collapse" :class="{ 'is-open': isSpaceExpanded(sp.id) }">
-              <div class="oc-collapse-inner pt-[2px] pb-[2px]">
+              <div class="oc-collapse-inner pl-2.5 pt-[2px] pb-[2px] flex flex-col gap-[1px]">
                 <div
-                  v-for="s in sp.sessions ?? []"
+                  v-for="s in activeSpaceSessions(sp)"
                   :key="s.id"
                   role="button"
                   tabindex="0"
-                  class="group/ss relative w-full border-0 bg-transparent pl-[27px] pr-[8px] py-[6px] rounded-[8px] flex flex-col gap-[1px] text-left cursor-pointer transition-colors duration-140 hover:bg-hover"
-                  :class="store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id ? 'bg-active/70' : ''"
+                  class="group/ss relative w-full border-0 pl-2.5 pr-2 py-[6px] rounded-[8px] flex flex-col gap-[1px] text-left cursor-pointer transition-all duration-130"
+                  :class="
+                    store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id
+                      ? 'bg-surface text-ink shadow-card border border-solid border-line'
+                      : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink border border-solid border-transparent'
+                  "
                   @click.stop="selectSpaceSession(sp.id, s.id)"
                 >
                   <div class="relative flex items-center gap-1.5 min-w-0">
+                    <Icon
+                      icon="lucide:hash"
+                      :width="12"
+                      :height="12"
+                      class="flex-none"
+                      :class="store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id ? 'text-ink-2' : 'text-ink-3/75'"
+                    />
                     <span
-                      class="flex-1 min-w-0 truncate text-[12px]"
-                      :class="store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id ? 'text-ink fw-560' : 'text-ink-2'"
+                      class="flex-1 min-w-0 truncate text-[12.5px]"
+                      :class="store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id ? 'text-ink fw-580' : 'text-ink-2'"
                     >
                       {{ s.name }}
                     </span>
@@ -1851,22 +1909,104 @@ async function confirmDeleteSpaceSession() {
                     >
                       {{ ago(s.updatedAt) }}
                     </span>
-                    <button
+                    <div
                       v-if="(sp.sessions?.length ?? 0) > 1"
-                      type="button"
-                      class="absolute right-0 top-1/2 -translate-y-1/2 w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover/ss:opacity-100 transition-opacity hover:bg-err-soft hover:text-err"
-                      title="删除会话"
-                      @click.stop="spaceSessionToDelete = { spaceId: sp.id, sessionId: s.id, name: s.name }"
+                      class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-[1px] opacity-0 pointer-events-none group-hover/ss:opacity-100 group-hover/ss:pointer-events-auto transition-opacity"
                     >
-                      <Icon icon="lucide:x" :width="11" :height="11" />
-                    </button>
+                      <Tooltip v-if="activeSpaceSessions(sp).length > 1" title="归档会话" :mouse-enter-delay="0.3">
+                        <button
+                          type="button"
+                          class="w-[20px] h-[20px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-active hover:text-ink"
+                          aria-label="归档会话"
+                          @click.stop="spaceSessionToArchive = { spaceId: sp.id, sessionId: s.id, name: s.name }"
+                        >
+                          <Icon icon="lucide:archive" :width="11.5" :height="11.5" />
+                        </button>
+                      </Tooltip>
+                      <Tooltip title="删除会话" :mouse-enter-delay="0.3">
+                        <button
+                          type="button"
+                          class="w-[20px] h-[20px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
+                          aria-label="删除会话"
+                          @click.stop="spaceSessionToDelete = { spaceId: sp.id, sessionId: s.id, name: s.name }"
+                        >
+                          <Icon icon="lucide:trash-2" :width="11.5" :height="11.5" />
+                        </button>
+                      </Tooltip>
+                    </div>
                   </div>
-                  <span v-if="s.preview" class="text-[10.5px] text-ink-3 truncate">{{ s.preview }}</span>
+                  <span v-if="s.preview" class="pl-[18px] text-[10.5px] text-ink-3 truncate">{{ s.preview }}</span>
+                </div>
+
+                <!-- Collapsible Archived Sessions for this Space -->
+                <div v-if="archivedSpaceSessions(sp).length > 0" class="mt-0.5">
+                  <button
+                    type="button"
+                    class="w-full border-0 bg-transparent pl-2 pr-2 py-[4px] rounded-[7px] flex items-center gap-1.5 text-[11px] text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink-2"
+                    @click.stop="toggleArchivedSpaceSessions(sp.id)"
+                  >
+                    <Icon
+                      icon="lucide:chevron-down"
+                      :width="10.5"
+                      :height="10.5"
+                      class="oc-chevron flex-none"
+                      :class="{ 'is-open': expandedArchivedSessionSpaces.has(sp.id) }"
+                    />
+                    <Icon icon="lucide:archive" :width="11" :height="11" class="flex-none opacity-75" />
+                    <span>已归档</span>
+                    <span class="ml-auto font-mono text-[10px] opacity-75">{{ archivedSpaceSessions(sp).length }}</span>
+                  </button>
+
+                  <div v-if="expandedArchivedSessionSpaces.has(sp.id)" class="flex flex-col gap-[1px] mt-[1px]">
+                    <div
+                      v-for="s in archivedSpaceSessions(sp)"
+                      :key="s.id"
+                      role="button"
+                      tabindex="0"
+                      class="group/ss relative w-full border-0 pl-3 pr-2 py-[5px] rounded-[8px] flex flex-col gap-[1px] text-left cursor-pointer transition-all duration-130 opacity-75 hover:opacity-100"
+                      :class="
+                        store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id
+                          ? 'bg-surface text-ink shadow-card border border-solid border-line opacity-100'
+                          : 'bg-transparent text-ink-3 hover:bg-hover hover:text-ink border border-solid border-transparent'
+                      "
+                      @click.stop="selectSpaceSession(sp.id, s.id)"
+                    >
+                      <div class="relative flex items-center gap-1.5 min-w-0">
+                        <Icon icon="lucide:archive" :width="11" :height="11" class="flex-none text-ink-3/70" />
+                        <span class="flex-1 min-w-0 truncate text-[12px]">{{ s.name }}</span>
+                        <span class="font-mono text-[10px] text-ink-3 flex-none transition-opacity duration-120 group-hover/ss:opacity-0">
+                          {{ ago(s.updatedAt) }}
+                        </span>
+                        <div class="absolute right-0 top-1/2 -translate-y-1/2 flex items-center gap-[1px] opacity-0 pointer-events-none group-hover/ss:opacity-100 group-hover/ss:pointer-events-auto transition-opacity">
+                          <Tooltip title="恢复会话" :mouse-enter-delay="0.3">
+                            <button
+                              type="button"
+                              class="w-[20px] h-[20px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-active hover:text-ink"
+                              aria-label="恢复会话"
+                              @click.stop="onToggleArchiveSpaceSession(sp.id, s.id, false)"
+                            >
+                              <Icon icon="lucide:archive-restore" :width="11.5" :height="11.5" />
+                            </button>
+                          </Tooltip>
+                          <Tooltip title="删除会话" :mouse-enter-delay="0.3">
+                            <button
+                              type="button"
+                              class="w-[20px] h-[20px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
+                              aria-label="删除会话"
+                              @click.stop="spaceSessionToDelete = { spaceId: sp.id, sessionId: s.id, name: s.name }"
+                            >
+                              <Icon icon="lucide:trash-2" :width="11.5" :height="11.5" />
+                            </button>
+                          </Tooltip>
+                        </div>
+                      </div>
+                      <span v-if="s.preview" class="pl-[17px] text-[10px] text-ink-3 truncate">{{ s.preview }}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
-        </div>
-
+          </div>
         </div>
 
         <div v-else class="flex flex-col items-center justify-center gap-2 py-12 px-[14px] text-center">
@@ -2153,6 +2293,21 @@ async function confirmDeleteSpaceSession() {
     </Modal>
 
     <Modal
+      :open="Boolean(spaceSessionToArchive)"
+      title="归档这个会话？"
+      :width="380"
+      centered
+      ok-text="归档"
+      cancel-text="取消"
+      @ok="confirmArchiveSpaceSession"
+      @cancel="spaceSessionToArchive = null"
+    >
+      <p class="m-0 text-[13px] text-ink-2">
+        归档后「{{ spaceSessionToArchive?.name }}」将从活跃列表隐藏，可随时在「已归档」中查看或恢复。
+      </p>
+    </Modal>
+
+    <Modal
       :open="Boolean(spaceSessionToDelete)"
       title="删除这个会话？"
       :width="380"
@@ -2171,7 +2326,7 @@ async function confirmDeleteSpaceSession() {
     <Teleport to="body">
       <div
         v-if="convCtx.open && convCtx.meta"
-        class="fixed z-[2100] min-w-[146px] p-[5px] rounded-[11px] bg-surface-strong glass border border-solid border-line-strong shadow-pop flex flex-col gap-[2px] select-none"
+        class="fixed z-[2100] min-w-[146px] p-[5px] rounded-[11px] bg-modal border border-solid border-line-strong shadow-pop flex flex-col gap-[2px] select-none"
         :style="{ left: `${convCtx.x}px`, top: `${convCtx.y}px` }"
         @pointerdown.stop
         @contextmenu.prevent

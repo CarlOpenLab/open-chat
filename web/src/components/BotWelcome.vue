@@ -3,8 +3,10 @@ import { MenuUnfoldOutlined, PlusOutlined } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
 import { Button, Tooltip, message } from "antdv-next";
 import { computed } from "vue";
+import { describeSchedule } from "../botSchedule";
 import { isMac, openBotChat, openBots, store } from "../store";
 import BotAvatar from "./BotAvatar.vue";
+import ProviderIcon from "./ProviderIcon.vue";
 import WindowControls from "./WindowControls.vue";
 
 const bots = computed(() => store.settings?.bots ?? []);
@@ -38,51 +40,83 @@ async function chatWith(botId: string) {
     </header>
 
     <div class="flex-1 min-h-0 overflow-y-auto flex items-center justify-center px-6 pb-12">
-      <div class="max-w-[540px] w-full flex flex-col items-center text-center gap-5 animate-oc-bubble-in">
-        <div class="w-14 h-14 rounded-[16px] bg-surface glass border border-solid border-line-strong shadow-card grid place-items-center text-ink">
-          <Icon icon="lucide:bot" :width="26" :height="26" />
-        </div>
-
-        <div>
-          <h1 class="m-0 text-[20px] font-semibold tracking-[-0.02em] text-ink">AI Bot</h1>
-          <p class="m-0 mt-2 text-[13px] text-ink-2 leading-[1.65]">
-            每个 Bot 拥有独立的 <code class="px-1.5 py-0.5 rounded bg-hover text-ink font-mono text-[11.5px]">SOUL.md</code> 人设与 <code class="px-1.5 py-0.5 rounded bg-hover text-ink font-mono text-[11.5px]">MEMORY.md</code> 长期记忆，支持一对一随时对话、定时巡检，也可拉进协作空间组队干活。
-          </p>
-        </div>
-
-        <div v-if="bots.length > 0" class="w-full grid grid-cols-2 gap-2.5 text-left">
-          <div
-            v-for="b in bots"
-            :key="b.id"
-            role="button"
-            tabindex="0"
-            class="group p-3 rounded-[12px] bg-surface/85 glass-sm border border-solid border-line shadow-card flex items-center gap-3 cursor-pointer transition-all hover:bg-surface hover:border-line-strong"
-            @click="chatWith(b.id)"
-            @keydown.enter.prevent="chatWith(b.id)"
-          >
-            <BotAvatar :avatar="b.avatar" :name="b.name" :size="36" state="happy" interactive class="rounded-full flex-none" />
-            <div class="min-w-0 flex-1">
-              <div class="text-[13px] fw-580 text-ink truncate">{{ b.name }}</div>
-              <div class="text-[11px] text-ink-3 truncate mt-0.5">{{ b.description || agentNameOf(b.agentId) }}</div>
+      <div class="max-w-[600px] w-full flex flex-col gap-6 animate-oc-bubble-in">
+        <!-- Hero Header -->
+        <div class="flex items-start justify-between gap-4">
+          <div class="flex items-center gap-3.5 min-w-0">
+            <div class="w-12 h-12 rounded-[14px] bg-surface glass border border-solid border-line-strong shadow-card grid place-items-center text-ink flex-none">
+              <Icon icon="lucide:bot" :width="22" :height="22" />
             </div>
-            <Tooltip title="配置 Bot">
-              <button
-                type="button"
-                class="w-7 h-7 rounded-[7px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-hover hover:text-ink"
-                @click.stop="openBots('list', b.id)"
-              >
-                <Icon icon="lucide:sliders-horizontal" :width="13" :height="13" />
-              </button>
-            </Tooltip>
+            <div class="min-w-0">
+              <h1 class="m-0 text-[20px] font-semibold tracking-[-0.02em] text-ink">AI Bots</h1>
+              <p class="m-0 mt-1 text-[13px] text-ink-2 leading-[1.55]">
+                拥有独立 <code class="px-1.5 py-[1px] rounded bg-hover text-ink font-mono text-[11.5px]">SOUL.md</code> 人设与 <code class="px-1.5 py-[1px] rounded bg-hover text-ink font-mono text-[11.5px]">MEMORY.md</code> 记忆，支持 1v1 对话、定时巡检，也可编排进协作空间。
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 flex-none pt-1">
+            <Button type="primary" @click="openBots('create')">
+              <template #icon><PlusOutlined /></template>
+              新建 Bot
+            </Button>
+            <Button v-if="bots.length > 0" @click="openBots('list')">管理</Button>
           </div>
         </div>
 
-        <div class="flex items-center gap-2">
-          <Button type="primary" @click="openBots('create')">
-            <template #icon><PlusOutlined /></template>
-            新建 Bot
-          </Button>
-          <Button v-if="bots.length > 0" @click="openBots('list')">管理全部 Bots</Button>
+        <!-- Bot Directory Grid -->
+        <div v-if="bots.length > 0" class="flex flex-col gap-2">
+          <div class="text-[11.5px] fw-600 text-ink-3 uppercase tracking-[0.04em] px-1">
+            我的 Bots · {{ bots.length }}
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div
+              v-for="b in bots"
+              :key="b.id"
+              role="button"
+              tabindex="0"
+              class="group p-3.5 rounded-[12px] bg-surface/85 glass-sm border border-solid border-line shadow-card flex items-start gap-3 cursor-pointer transition-all duration-140 hover:bg-surface hover:border-line-strong"
+              @click="chatWith(b.id)"
+              @keydown.enter.prevent="chatWith(b.id)"
+            >
+              <div class="w-[42px] h-[42px] rounded-[11px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                <BotAvatar :avatar="b.avatar" :name="b.name" :size="36" state="happy" interactive :halo="false" />
+              </div>
+
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center justify-between gap-1.5">
+                  <span class="text-[13.5px] fw-600 text-ink truncate">{{ b.name }}</span>
+                  <Tooltip title="配置 Bot">
+                    <button
+                      type="button"
+                      class="w-6 h-6 -mr-1 rounded-[6px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-hover hover:text-ink flex-none"
+                      @click.stop="openBots('list', b.id)"
+                    >
+                      <Icon icon="lucide:sliders-horizontal" :width="13" :height="13" />
+                    </button>
+                  </Tooltip>
+                </div>
+
+                <div class="text-[11.5px] text-ink-3 line-clamp-1 mt-0.5">
+                  {{ b.description || "点击立即发起一对一对话" }}
+                </div>
+
+                <div class="flex items-center gap-1.5 mt-2 flex-wrap">
+                  <span class="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-[5px] bg-hover text-[10.5px] text-ink-2">
+                    <ProviderIcon :id="b.agentId" :name="agentNameOf(b.agentId)" :size="11" />
+                    <span>{{ agentNameOf(b.agentId) }}</span>
+                  </span>
+                  <span
+                    v-if="b.enabled && b.schedule"
+                    class="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-[5px] bg-ok-soft text-ok text-[10.5px] fw-530"
+                  >
+                    <Icon icon="lucide:clock" :width="10" :height="10" />
+                    <span>{{ describeSchedule(b.schedule) }}</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

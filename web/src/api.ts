@@ -96,6 +96,8 @@ export const api = {
   newSpaceSession: (id: string, name?: string) => call<SpaceSession>("NewSpaceSession", id, name ?? ""),
   renameSpaceSession: (id: string, sessionId: string, name: string) =>
     call<void>("RenameSpaceSession", id, sessionId, name),
+  archiveSpaceSession: (id: string, sessionId: string, archived: boolean) =>
+    call<void>("ArchiveSpaceSession", id, sessionId, archived),
   deleteSpaceSession: (id: string, sessionId: string) => call<void>("DeleteSpaceSession", id, sessionId),
   getSpaceFiles: (id: string) => call<SpaceFiles>("GetSpaceFiles", id),
   saveSpaceFiles: (id: string, soul: string, memory: string) => call<SpaceFiles>("SaveSpaceFiles", id, soul, memory),

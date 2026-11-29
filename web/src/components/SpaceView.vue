@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import {
   DeleteOutlined,
-  FolderOpenOutlined,
   MenuUnfoldOutlined,
   MoreOutlined,
   PushpinFilled,
@@ -9,7 +8,7 @@ import {
   SettingOutlined,
   WarningOutlined,
 } from "@antdv-next/icons";
-import { Actions, ActionsCopy, Bubble, Sender } from "@antdv-next/x";
+import { Sender } from "@antdv-next/x";
 import type { SenderRef } from "@antdv-next/x";
 import type { SlotConfigType } from "@antdv-next/x/dist/sender/interface";
 import { MessageScroller } from "@antdv-next/x-pro";
@@ -17,7 +16,6 @@ import type { MessageScrollerRef } from "@antdv-next/x-pro";
 import { Icon } from "@iconify/vue";
 import { Dropdown, Image, Modal, Tooltip, message } from "antdv-next";
 import { computed, h, nextTick, ref, watch } from "vue";
-import { api } from "../api";
 import {
   LEADER_BOT_ID,
   activeSpace,
@@ -25,7 +23,10 @@ import {
   activeSpaceSession,
   activeSpaceTranscript,
   archiveSpace,
+  archiveSpaceSession,
   botById,
+  cancelSpaceBot,
+  cancelSpaceSession,
   deleteSpace,
   deleteSpaceSession,
   isMac,
@@ -64,9 +65,10 @@ const isDedicatedLeaderSpace = computed(
 const membersLive = activeSpaceMembersLive;
 
 const leadMember = computed(() => membersLive.value.find((m) => m.isLead) ?? membersLive.value[0] ?? null);
-const anyRunning = computed(() =>
-  membersLive.value.some((m) => m.status === "running" || m.status === "connecting"),
+const runningMembers = computed(() =>
+  membersLive.value.filter((m) => m.status === "running" || m.status === "connecting"),
 );
+const anyRunning = computed(() => runningMembers.value.length > 0);
 const loadingHistory = computed(() => Boolean(store.spaceLoading[space.value.id]) && !transcript.value);
 const items = computed(() => transcript.value?.items ?? []);
 
@@ -74,6 +76,7 @@ const scroller = ref<MessageScrollerRef | null>(null);
 const following = ref(true);
 const canScroll = ref(false);
 const deleteOpen = ref(false);
+const copiedItemId = ref<string | null>(null);
 
 const draft = computed({
   get: () => (sessionId.value ? store.spaceDrafts[sessionId.value] ?? "" : ""),
@@ -82,22 +85,31 @@ const draft = computed({
   },
 });
 
-// ------------------------------------------------------------ 会话管理
+// ------------------------------------------------------------ 会话（频道话题）管理
 
-const sessionMenuOpen = ref(false);
 const renameOpen = ref(false);
 const renameValue = ref("");
 const renameBusy = ref(false);
+const archiveSessionOpen = ref(false);
+const deleteSessionOpen = ref(false);
+const sessionActionBusy = ref(false);
+
+const activeSessions = computed(() => (space.value.sessions ?? []).filter((s) => !s.archived));
 
 const sessionMenu = computed(() => ({
   items: [
-    ...(space.value.sessions ?? []).map((s) => ({
+    ...activeSessions.value.map((s) => ({
       key: s.id,
-      label: s.id === sessionId.value ? `● ${s.name}` : s.name,
+      label: s.id === sessionId.value ? `● # ${s.name}` : `# ${s.name}`,
     })),
     { type: "divider" as const },
     { key: "__new", label: "新建会话" },
     { key: "__rename", label: "重命名当前会话", disabled: !session.value },
+    {
+      key: "__archive",
+      label: session.value?.archived ? "恢复当前会话" : "归档当前会话",
+      disabled: !session.value || (!session.value.archived && activeSessions.value.length <= 1),
+    },
     { key: "__delete", label: "删除当前会话", danger: true, disabled: (space.value.sessions?.length ?? 0) <= 1 },
   ],
   onClick: ({ key }: { key: string }) => {
@@ -106,8 +118,21 @@ const sessionMenu = computed(() => ({
     } else if (key === "__rename") {
       renameValue.value = session.value?.name ?? "";
       renameOpen.value = true;
+    } else if (key === "__archive") {
+      if (!session.value) return;
+      if (session.value.archived) {
+        void confirmArchiveSession();
+      } else if (activeSessions.value.length <= 1) {
+        message.warning("空间至少保留一个活跃会话");
+      } else {
+        archiveSessionOpen.value = true;
+      }
     } else if (key === "__delete") {
-      void onDeleteSession();
+      if ((space.value.sessions?.length ?? 0) <= 1) {
+        message.warning("空间至少保留一个会话");
+      } else {
+        deleteSessionOpen.value = true;
+      }
     } else if (key !== sessionId.value) {
       void selectSpaceSessionById(key);
     }
@@ -137,28 +162,57 @@ async function submitRename() {
   }
 }
 
-async function onDeleteSession() {
-  const sid = sessionId.value;
-  if (!sid) return;
-  if ((space.value.sessions?.length ?? 0) <= 1) {
-    message.warning("空间至少保留一个会话");
+async function confirmArchiveSession() {
+  const cur = session.value;
+  if (!cur || sessionActionBusy.value) return;
+  const nextArchived = !cur.archived;
+  if (nextArchived && activeSessions.value.length <= 1) {
+    archiveSessionOpen.value = false;
+    message.warning("空间至少保留一个活跃会话");
     return;
   }
+  sessionActionBusy.value = true;
   try {
-    await deleteSpaceSession(space.value.id, sid);
-    message.success("已删除会话");
+    await archiveSpaceSession(space.value.id, cur.id, nextArchived);
+    archiveSessionOpen.value = false;
+    message.success(nextArchived ? "已归档会话" : "已恢复会话");
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
+  } finally {
+    sessionActionBusy.value = false;
   }
 }
 
-// Stable Sender props & IME composition guard (matches Composer.vue commit 441da08)
+async function confirmDeleteSession() {
+  const sid = sessionId.value;
+  if (!sid || sessionActionBusy.value) return;
+  if ((space.value.sessions?.length ?? 0) <= 1) {
+    deleteSessionOpen.value = false;
+    message.warning("空间至少保留一个会话");
+    return;
+  }
+  sessionActionBusy.value = true;
+  try {
+    await deleteSpaceSession(space.value.id, sid);
+    deleteSessionOpen.value = false;
+    message.success("已删除会话");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  } finally {
+    sessionActionBusy.value = false;
+  }
+}
+
+
+// Stable Sender props & IME composition guard
 const senderRef = ref<SenderRef | null>(null);
-const senderAutoSize = { minRows: 1, maxRows: 7 };
+const senderAutoSize = { minRows: 1, maxRows: 10 };
 const sendKey = computed(() => (store.settings?.sendKey === "enter" ? "enter" : "shiftEnter"));
-const senderPlaceholder = computed(
-  () => `直接发给超管「${leadMember.value?.botName || "Leader"}」调度，或输入 @ 指定成员…`,
-);
+const senderPlaceholder = computed(() => {
+  const chan = session.value?.name || space.value.name;
+  const lead = leadMember.value?.botName || "超管";
+  return `发送消息到 #${chan}（默认由 ${lead} 统筹，输入 @ 指定成员）…`;
+});
 const composing = ref(false);
 let lastCompositionEndAt = 0;
 
@@ -206,8 +260,8 @@ const mentionTargets = computed<MentionTarget[]>(() => {
     const a = store.agents.find((x) => x.id === space.value.leaderAgentId);
     list.push({
       id: LEADER_BOT_ID,
-      name: space.value.leaderName || "Leader",
-      description: `空间超管 Bot · ${a?.name || space.value.leaderAgentId}`,
+      name: space.value.leaderName || "超管",
+      description: `空间超管 · ${a?.name || space.value.leaderAgentId}`,
       avatar: space.value.leaderAvatar || "",
       agentId: space.value.leaderAgentId,
       agentName: a?.name || space.value.leaderAgentId,
@@ -272,8 +326,6 @@ function onDraftChange(val: string, _event?: Event, slotConfig?: SlotConfigType[
 }
 
 // @ 提及在 Sender 里以 tag 标识渲染：slot 模式（ProseMirror 受控）。
-// 编辑器输入经 onDraftChange 直接同步 slots；程序化改动（@提及插入、
-// 成员面板 mention、会话切换、发送清空）经 tokenizeDraft 由纯文本重建。
 const draftSlots = ref<SlotConfigType[]>([]);
 let lastEditorValue: string | null = null;
 
@@ -294,7 +346,10 @@ function tokenizeDraft(val: string): SlotConfigType[] {
   let m: RegExpExecArray | null;
   while ((m = re.exec(val))) {
     const pre = val.slice(last, m.index) + (m[1] ?? "");
-    if (pre) segs.push({ type: "text", value: pre });
+    const prevIsTag = segs.length > 0 && segs[segs.length - 1].type === "tag";
+    if (pre && !(prevIsTag && /^[\s\u3000]+$/.test(pre))) {
+      segs.push({ type: "text", value: prevIsTag ? pre.replace(/^[ \u3000]/, "") : pre });
+    }
     const name = m[2];
     segs.push({
       type: "tag",
@@ -305,26 +360,47 @@ function tokenizeDraft(val: string): SlotConfigType[] {
     last = m.index + m[0].length;
   }
   const rest = val.slice(last);
-  if (rest) segs.push({ type: "text", value: rest });
+  const lastIsTag = segs.length > 0 && segs[segs.length - 1].type === "tag";
+  const cleanRest = lastIsTag ? rest.replace(/^[ \u3000]/, "") : rest;
+  if (cleanRest) segs.push({ type: "text", value: cleanRest });
   return segs;
 }
 
-watch(draft, (val) => {
-  if (val === lastEditorValue) {
-    lastEditorValue = null;
-    return;
-  }
-  draftSlots.value = tokenizeDraft(val);
+watch(
+  draft,
+  (val) => {
+    if (val === lastEditorValue) {
+      lastEditorValue = null;
+      return;
+    }
+    draftSlots.value = tokenizeDraft(val);
+  },
+  { immediate: true },
+);
+
+// Reset transient UI state when switching space or session
+watch([() => space.value.id, sessionId], () => {
+  following.value = true;
+  mentionOpen.value = false;
+  mentionRange.value = null;
+  attachedImages.value = [];
+  expandedActivity.value = {};
+  expandedDispatch.value = {};
+  lastEditorValue = null;
+  draftSlots.value = tokenizeDraft(draft.value);
+  void nextTick(() => updateScrollable());
 });
 
 function insertMentionName(targetName: string) {
   const cur = draft.value;
   const range = mentionRange.value;
   if (range && mentionOpen.value) {
-    draft.value = `${cur.slice(0, range.start)}@${targetName} ${cur.slice(range.end)}`;
+    const before = cur.slice(0, range.start);
+    const after = cur.slice(range.end);
+    draft.value = `${before}@${targetName}${after}`;
   } else {
     const sep = cur && !/\s$/.test(cur) ? " " : "";
-    draft.value = `${cur}${sep}@${targetName} `;
+    draft.value = `${cur}${sep}@${targetName}`;
   }
   mentionOpen.value = false;
   mentionRange.value = null;
@@ -344,39 +420,51 @@ function openMentionPicker() {
   });
 }
 
+function onComposerKeydownCapture(e: KeyboardEvent) {
+  if (isImeComposing(e)) return;
+  if (!mentionOpen.value || filteredMentionTargets.value.length === 0) return;
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    e.stopPropagation();
+    mentionIndex.value = (mentionIndex.value + 1) % filteredMentionTargets.value.length;
+    return;
+  }
+  if (e.key === "ArrowUp") {
+    e.preventDefault();
+    e.stopPropagation();
+    mentionIndex.value =
+      (mentionIndex.value - 1 + filteredMentionTargets.value.length) % filteredMentionTargets.value.length;
+    return;
+  }
+  if (e.key === "Enter" || e.key === "Tab") {
+    e.preventDefault();
+    e.stopPropagation();
+    const chosen = filteredMentionTargets.value[mentionIndex.value];
+    if (chosen) insertMentionName(chosen.name);
+    return;
+  }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    mentionOpen.value = false;
+  }
+}
+
 function onComposerKeydown(e: KeyboardEvent): void | false {
   if (isImeComposing(e)) {
     if (e.key === "Enter") return false;
     return;
   }
   if (mentionOpen.value && filteredMentionTargets.value.length > 0) {
-    if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") {
       e.preventDefault();
-      mentionIndex.value = (mentionIndex.value + 1) % filteredMentionTargets.value.length;
-      return false;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      mentionIndex.value =
-        (mentionIndex.value - 1 + filteredMentionTargets.value.length) % filteredMentionTargets.value.length;
-      return false;
-    }
-    if (e.key === "Enter" || e.key === "Tab") {
-      e.preventDefault();
-      const chosen = filteredMentionTargets.value[mentionIndex.value];
-      if (chosen) insertMentionName(chosen.name);
-      return false;
-    }
-    if (e.key === "Escape") {
-      e.preventDefault();
-      mentionOpen.value = false;
       return false;
     }
   }
   const modKey = isMac.value ? e.metaKey : e.ctrlKey;
   if (store.settings?.sendKey !== "enter" && modKey && e.key === "Enter") {
     e.preventDefault();
-    void onSend();
+    void onSendClick();
     return false;
   }
   return;
@@ -421,27 +509,28 @@ async function onRespondPerm(p: PendingSpacePerm, optionId: string) {
   }
 }
 
-const shortCwd = computed(() => {
-  const p = space.value.cwd || space.value.dir || "";
-  if (!p) return "";
-  const home = store.boot?.home;
-  if (home && p === home) return "~";
-  if (home && p.startsWith(home + "/")) return "~" + p.slice(home.length);
-  return p;
-});
-
-async function revealCwd() {
-  const p = space.value.cwd || space.value.dir || "";
-  if (!p) return;
+async function onStopBot(botId: string, botName: string) {
+  if (!sessionId.value) return;
   try {
-    await api.reveal(p);
+    await cancelSpaceBot(space.value.id, sessionId.value, botId);
+    message.success(`已停止 @${botName}`);
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   }
 }
 
-async function onSend(msgFromSender?: string) {
-  if (mentionOpen.value) return;
+async function onStopAll() {
+  if (!sessionId.value) return;
+  try {
+    await cancelSpaceSession(space.value.id, sessionId.value);
+    message.success("已停止全部正在运行的成员");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+
+async function doSend(msgFromSender?: string) {
   const raw =
     typeof msgFromSender === "string"
       ? msgFromSender
@@ -452,6 +541,8 @@ async function onSend(msgFromSender?: string) {
   const blocks: Block[] = [];
   if (text) blocks.push({ type: "text", text });
   for (const img of imgs) blocks.push(img);
+  mentionOpen.value = false;
+  mentionRange.value = null;
   attachedImages.value = [];
   draft.value = "";
   senderRef.value?.clear?.();
@@ -459,8 +550,21 @@ async function onSend(msgFromSender?: string) {
   try {
     await sendSpace(space.value.id, store.activeSpaceSessionId ?? "", blocks);
   } catch (e) {
+    // Restore draft if sending fails
+    if (text) draft.value = text;
+    if (imgs.length) attachedImages.value = imgs;
     message.error(e instanceof Error ? e.message : String(e));
   }
+}
+
+function onSenderSubmit(msgFromSender?: string) {
+  if (mentionOpen.value) return;
+  void doSend(msgFromSender);
+}
+
+function onSendClick() {
+  mentionOpen.value = false;
+  void doSend();
 }
 
 async function onImageFiles(fileList: FileList | null) {
@@ -509,19 +613,23 @@ function sourceLabel(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
     case "mention":
       return "被 @ 呼叫";
     case "dispatch":
-      return run.dispatchedBy ? `${run.dispatchedBy} 派发` : "Lead 派发";
+      return run.dispatchedBy ? `${run.dispatchedBy} 派发` : "超管派发";
     case "callback":
       return "汇总回报";
     case "summarize":
       return "沉淀记忆";
     default:
-      return run.isLead ? "Lead 响应" : "";
+      return run.isLead ? "统筹响应" : "";
   }
 }
 
 function botAvatarOf(botId: string): string {
   if (botId === LEADER_BOT_ID) return space.value.leaderAvatar || "";
   return botById(botId)?.avatar || "";
+}
+
+function memberStatusOf(botId: string): string {
+  return membersLive.value.find((m) => m.botId === botId)?.status ?? "idle";
 }
 
 function isRunStreaming(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean {
@@ -551,7 +659,6 @@ function activityThinking(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean
   return run.segments.some((s) => s.kind === "thought" && !s.endedAt);
 }
 
-/** All thought text of a run merged into one block, so interleaved 3s thoughts don't repeat headers. */
 function activityThoughtText(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
   return run.segments
     .filter((s): s is Extract<Segment, { kind: "thought" }> => s.kind === "thought")
@@ -568,14 +675,17 @@ function cleanSegmentText(seg: Extract<Segment, { kind: "text" }>): string {
   return stripSpaceDispatchBlocks(seg.text);
 }
 
-function copyActionItems(run: Extract<SpaceItem, { kind: "bot_run" }>) {
-  return [
-    {
-      key: "copy",
-      label: "复制回答",
-      actionRender: () => h(ActionsCopy, { text: spaceBotAnswerText(run) }),
-    },
-  ];
+async function copyText(itemId: string, text: string) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    copiedItemId.value = itemId;
+    setTimeout(() => {
+      if (copiedItemId.value === itemId) copiedItemId.value = null;
+    }, 1500);
+  } catch {
+    message.error("复制失败");
+  }
 }
 
 type DispatchRunState = "pending" | "running" | "done" | "failed";
@@ -597,7 +707,7 @@ const dispatchStateLabel: Record<DispatchRunState, string> = {
   failed: "失败",
 };
 
-// ---- Slack-style rows -------------------------------------------------------
+// ---- Slack-style rows, date dividers & compact grouping --------------------
 
 const expandedActivity = ref<Record<string, boolean>>({});
 const expandedDispatch = ref<Record<string, boolean>>({});
@@ -611,11 +721,54 @@ function toggleDispatch(runId?: string) {
   expandedDispatch.value = { ...expandedDispatch.value, [runId]: !expandedDispatch.value[runId] };
 }
 
-function timeText(t?: number): string {
+function itemTimestamp(it: SpaceItem): number {
+  return it.kind === "bot_run" ? it.startedAt : it.t;
+}
+
+function dayKey(t?: number): string {
   if (!t) return "";
   const d = new Date(t);
-  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return d.toDateString() === new Date().toDateString() ? hm : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function dayLabel(t?: number): string {
+  if (!t) return "";
+  const d = new Date(t);
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startToday - startTarget) / 86_400_000);
+  if (diffDays === 0) return "今天";
+  if (diffDays === 1) return "昨天";
+  const sameYear = d.getFullYear() === now.getFullYear();
+  return sameYear
+    ? `${d.getMonth() + 1}月${d.getDate()}日`
+    : `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function showDateDivider(idx: number): boolean {
+  const cur = items.value[idx];
+  if (!cur) return false;
+  const curKey = dayKey(itemTimestamp(cur));
+  if (!curKey) return false;
+  if (idx === 0) return true;
+  const prev = items.value[idx - 1];
+  return curKey !== dayKey(itemTimestamp(prev));
+}
+
+function isCompactUserRow(idx: number): boolean {
+  const cur = items.value[idx];
+  if (!cur || cur.kind !== "user" || idx === 0) return false;
+  if (showDateDivider(idx)) return false;
+  const prev = items.value[idx - 1];
+  if (!prev || prev.kind !== "user") return false;
+  return cur.t - prev.t < 5 * 60 * 1000;
+}
+
+function timeOnlyText(t?: number): string {
+  if (!t) return "";
+  const d = new Date(t);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 function toolCallCount(run: Extract<SpaceItem, { kind: "bot_run" }>): number {
@@ -648,9 +801,9 @@ function activityLabel(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
   if (calls > 0) {
     const cur = currentToolTitle(run);
     if (cur && isRunStreaming(run)) parts.push(`正在 ${cur.length > 28 ? cur.slice(0, 28) + "…" : cur}`);
-    else parts.push(`执行了 ${calls} 步工具调用`);
+    else parts.push(`${calls} 步工具调用`);
   }
-  return parts.join(" · ") || "执行活动";
+  return parts.join(" · ") || "执行过程";
 }
 
 function dispatchWorkerRun(runId?: string): Extract<SpaceItem, { kind: "bot_run" }> | null {
@@ -670,7 +823,6 @@ interface MentionPart {
   botId?: string;
 }
 
-/** Splits user text into plain parts and highlighted @mention parts. */
 function splitMentionParts(text: string, mentions?: SpaceMention[]): MentionPart[] {
   if (!text) return [];
   const names = (mentions ?? [])
@@ -740,16 +892,16 @@ const moreMenu = computed(() => ({
     if (key === "diagnostics") void copyDiagnostics();
     if (key === "pin") void pinSpace(space.value.id, !space.value.pinned);
     if (key === "archive") {
-      void archiveSpace(space.value.id, !space.value.archived).then(() => {
-        if (!space.value.archived) void selectSpace(null, false);
-        message.success(space.value.archived ? "已恢复" : "已归档");
+      const nextArchived = !space.value.archived;
+      void archiveSpace(space.value.id, nextArchived).then(() => {
+        if (nextArchived) void selectSpace(null, false);
+        message.success(nextArchived ? "已归档" : "已恢复");
       });
     }
     if (key === "delete") deleteOpen.value = true;
   },
 }));
 
-/** Compact, agent-friendly diagnostic dump of the space for bug reports. */
 async function copyDiagnostics() {
   const lines: string[] = [];
   const hm = (t?: number) => (t ? new Date(t).toLocaleTimeString("zh-CN", { hour12: false }) : "-");
@@ -811,8 +963,8 @@ async function confirmDelete() {
 <template>
   <div class="flex h-full min-h-0 min-w-0 w-full">
     <div class="flex-1 min-w-0 flex flex-col h-full min-h-0 relative">
-      <!-- Top Bar -->
-      <header class="oc-chat-topbar flex-none h-titlebar flex items-center gap-[10px] pl-[18px] pr-3 bg-sidebar glass border-0 border-b border-solid border-line relative z-12">
+      <!-- Slack-style Channel Top Bar -->
+      <header class="oc-chat-topbar flex-none h-titlebar flex items-center gap-2 pl-[16px] pr-3 bg-sidebar glass border-0 border-b border-solid border-line relative z-12">
         <div class="flex items-center gap-2 min-w-0 flex-1 overflow-hidden drag" :class="{ 'pl-[66px]': isMac && store.sidebarCollapsed }">
           <Tooltip v-if="store.sidebarCollapsed" :title="`展开侧栏 (${isMac ? '⌘' : 'Ctrl'} B)`" :mouse-enter-delay="0.4">
             <button class="icon-btn text-[14px] no-drag" @click="store.sidebarCollapsed = false">
@@ -820,38 +972,49 @@ async function confirmDelete() {
             </button>
           </Tooltip>
 
-          <div class="flex items-center gap-2 min-w-0 flex-1 overflow-hidden">
-            <span class="text-[13.5px] font-semibold tracking-[-0.015em] text-ink truncate no-drag">
-              {{ space.name }}
-            </span>
+          <div class="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+            <!-- # Channel Name -->
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 h-[28px] px-1.5 -ml-1.5 rounded-[7px] border-0 bg-transparent text-ink text-[14px] font-semibold tracking-[-0.018em] cursor-pointer transition-colors hover:bg-hover max-w-[200px] min-w-0 flex-[0_1_auto] no-drag"
+              title="点击查看空间设定"
+              @click="openSpaceDialog(space.id)"
+            >
+              <Icon icon="lucide:hash" :width="14.5" :height="14.5" class="text-ink-3 flex-none" />
+              <span class="truncate">{{ space.name }}</span>
+            </button>
 
+            <span class="text-ink-3/50 text-[12px] flex-none select-none">/</span>
+
+            <!-- Session Switcher -->
             <Dropdown :menu="sessionMenu" :trigger="['click']" placement="bottomLeft">
               <button
                 type="button"
-                class="inline-flex items-center gap-1 h-[22px] px-[7px] rounded-[6px] border-0 bg-transparent text-[11px] text-ink-3 max-w-[220px] min-w-0 flex-[0_1_auto] cursor-pointer transition-colors hover:bg-hover hover:text-ink no-drag"
+                class="inline-flex items-center gap-1 h-[24px] px-2 rounded-[6px] border border-solid border-transparent bg-hover/70 text-[12px] fw-530 text-ink-2 max-w-[220px] min-w-0 flex-[0_1_auto] cursor-pointer transition-colors hover:bg-hover hover:border-line hover:text-ink no-drag"
                 title="切换 / 管理会话"
               >
-                <Icon icon="lucide:messages-square" :width="11" :height="11" class="flex-none" />
-                <span class="truncate">{{ session?.name || "会话" }}</span>
-                <Icon icon="lucide:chevron-down" :width="10" :height="10" class="flex-none opacity-70" />
+                <span class="truncate">{{ session?.name || "默认会话" }}</span>
+                <span v-if="session?.archived" class="px-1 py-[1px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600 flex-none leading-none">已归档</span>
+                <Icon icon="lucide:chevron-down" :width="11" :height="11" class="flex-none opacity-65" />
               </button>
             </Dropdown>
 
-            <Tooltip v-if="shortCwd" :title="`${space.cwd ? '绑定项目目录' : '空间专属目录'}：${space.cwd || space.dir}`" :mouse-enter-delay="0.4">
-              <button
-                type="button"
-                class="inline-flex items-center gap-[5px] h-[22px] px-[7px] rounded-[6px] border-0 bg-transparent text-[11px] text-ink-3 max-w-[220px] min-w-0 flex-[0_1_auto] cursor-pointer font-mono transition-colors hover:bg-hover hover:text-ink-2 no-drag"
-                @click="revealCwd"
-              >
-                <FolderOpenOutlined />
-                <span class="truncate">{{ shortCwd }}</span>
-              </button>
-            </Tooltip>
+            <!-- Topic Description -->
+            <span
+              v-if="space.description"
+              class="hidden lg:inline text-[11.5px] text-ink-3 truncate ml-1 min-w-0 flex-1"
+              :title="space.description"
+            >
+              {{ space.description }}
+            </span>
+
+
           </div>
         </div>
 
+        <!-- Right Controls: Workspace Panel Toggle + More -->
         <div class="flex items-center gap-[2px] flex-none no-drag">
-          <Tooltip :title="`文件与终端面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.35">
+          <Tooltip :title="`成员、文件与终端面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.35">
             <button
               class="icon-btn text-[14px]"
               :class="{ 'text-ink': store.workspaceOpen }"
@@ -864,6 +1027,7 @@ async function confirmDelete() {
               </svg>
             </button>
           </Tooltip>
+
           <Dropdown :menu="moreMenu" :trigger="['click']" placement="bottomRight">
             <button class="icon-btn text-[14px]"><MoreOutlined /></button>
           </Dropdown>
@@ -871,7 +1035,7 @@ async function confirmDelete() {
         </div>
       </header>
 
-      <!-- Messages Timeline -->
+      <!-- Slack-style Channel Feed -->
       <div class="flex-1 min-h-0 relative flex flex-col">
         <div
           v-if="loadingHistory"
@@ -879,71 +1043,63 @@ async function confirmDelete() {
         >
           <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-surface glass-sm border border-solid border-line shadow-card text-[12.5px] text-ink-2">
             <span class="w-3 h-3 rounded-full border-[1.5px] border-solid border-line-strong border-t-ink-solid animate-oc-spin" />
-            <span>正在加载协作记录…</span>
+            <span>正在加载频道消息…</span>
           </div>
         </div>
 
-        <!-- Empty Space Intro -->
+        <!-- Clean Centered Empty State -->
         <div
           v-else-if="items.length === 0"
           class="absolute inset-0 z-5 flex items-center justify-center px-6 pointer-events-none"
         >
-          <div class="max-w-[440px] flex flex-col items-center gap-3.5 -mt-8 text-center animate-oc-bubble-in pointer-events-auto">
-            <div class="flex items-center -space-x-2">
-              <div
-                v-for="m in membersLive.slice(0, 5)"
+          <div class="max-w-[420px] w-full flex flex-col items-center text-center gap-3.5 -mt-8 animate-oc-bubble-in pointer-events-auto">
+            <!-- Stacked Fan-Out Animated Bot Avatars -->
+            <div
+              class="oc-space-avatar-deck cursor-pointer"
+              :class="{ 'is-stacked': membersLive.length > 1 }"
+              :style="{ '--fan-count': Math.min(membersLive.length, 5) }"
+            >
+              <Tooltip
+                v-for="(m, mi) in membersLive.slice(0, 5)"
                 :key="m.botId"
-                class="relative rounded-full border-2 border-solid border-[var(--bg)] bg-modal"
+                :title="m.isLead ? `${m.botName}（超管）` : m.botName"
+                :mouse-enter-delay="0.25"
               >
-                <BotAvatar
-                  :avatar="botAvatarOf(m.botId)"
-                  :name="m.botName"
-                  :size="42"
-                  state="happy"
-                  animated
-                  interactive
-                  class="rounded-full"
-                />
-                <span
-                  v-if="m.isLead"
-                  class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-modal border border-solid border-warn/60 grid place-items-center text-warn"
-                  title="空间超管 Bot（Leader）"
+                <div
+                  class="oc-space-avatar-card w-[64px] h-[64px] rounded-[16px] border border-solid border-line-strong bg-modal grid place-items-center shadow-card select-none"
+                  :style="{ '--fan-index': mi }"
                 >
-                  <Icon icon="lucide:crown" :width="9" :height="9" />
-                </span>
-              </div>
+                  <BotAvatar
+                    :avatar="botAvatarOf(m.botId)"
+                    :name="m.botName"
+                    :size="52"
+                    state="happy"
+                    animated
+                    interactive
+                    :halo="false"
+                  />
+                  <span
+                    v-if="m.isLead"
+                    class="absolute -top-1.5 -left-1.5 z-20 w-[19px] h-[19px] rounded-full bg-modal border border-solid border-line-strong grid place-items-center text-warn shadow-card"
+                  >
+                    <Icon icon="lucide:crown" :width="10.5" :height="10.5" />
+                  </span>
+                </div>
+              </Tooltip>
             </div>
-            <div>
-              <div class="text-[16px] font-semibold text-ink">{{ space.name }}</div>
-              <div v-if="space.description" class="text-[12.5px] text-ink-2 mt-1">{{ space.description }}</div>
-              <div class="text-[12px] text-ink-3 mt-2 leading-[1.6]">
-                直接发消息将由 Leader「<span class="text-ink-2 fw-550">{{ leadMember?.botName || "Leader" }}</span>」统筹拆解并派发给成员；<br />
-                输入 <code class="px-1 py-0.5 rounded bg-hover text-ink-2 font-mono text-[11px]">@成员名</code> 可直接定向呼叫指定 Bot。
-              </div>
-            </div>
-            <div class="flex flex-wrap items-center justify-center gap-1.5 mt-1">
-              <button
-                v-for="t in mentionTargets"
-                :key="t.id"
-                type="button"
-                class="inline-flex items-center gap-1 h-7 px-2.5 rounded-full border border-solid text-[12px] cursor-pointer transition-colors"
-                :class="
-                  t.isLead
-                    ? 'border-warn/45 bg-warn-soft/30 text-ink hover:border-warn/70'
-                    : 'border-line bg-surface text-ink-2 hover:border-line-strong hover:text-ink'
-                "
-                @click="insertMentionName(t.name)"
-              >
-                <Icon v-if="t.isLead" icon="lucide:crown" :width="11" :height="11" class="text-warn" />
-                <span>@{{ t.name }}</span>
-              </button>
+
+            <div class="flex flex-col items-center gap-1">
+              <h2 class="m-0 text-[16px] font-semibold tracking-[-0.02em] text-ink">{{ space.name }}</h2>
+              <p class="m-0 text-[12px] text-ink-3 max-w-[340px] truncate">
+                {{ space.description || "输入内容开始协作" }}
+              </p>
             </div>
           </div>
         </div>
 
         <MessageScroller
           ref="scroller"
-          :key="space.id"
+          :key="`${space.id}:${sessionId}`"
           :follow="following"
           class="flex-1 min-h-0"
           :busy="anyRunning"
@@ -951,12 +1107,24 @@ async function confirmDelete() {
           @update:follow="(v) => (following = v)"
           @scroll="updateScrollable"
         >
-          <div class="max-w-content mx-auto px-5 pt-4 pb-2 min-h-full flex flex-col gap-3">
-            <template v-for="item in items" :key="item.id">
+          <div class="max-w-[960px] mx-auto w-full px-3 pt-3 pb-4 min-h-full flex flex-col">
+            <template v-for="(item, idx) in items" :key="item.id">
+              <!-- Slack Date Divider -->
+              <div
+                v-if="showDateDivider(idx)"
+                class="flex items-center gap-3 my-3 px-2 select-none"
+              >
+                <div class="flex-1 h-[1px] bg-line" />
+                <span class="px-3 py-[2px] rounded-full border border-solid border-line bg-surface/90 text-[11px] fw-560 text-ink-2 shadow-card">
+                  {{ dayLabel(itemTimestamp(item)) }}
+                </span>
+                <div class="flex-1 h-[1px] bg-line" />
+              </div>
+
               <!-- System Notice -->
               <div
                 v-if="item.kind === 'notice'"
-                class="flex justify-center my-1"
+                class="flex justify-center my-1.5 px-3"
               >
                 <span
                   class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] border border-solid"
@@ -972,305 +1140,385 @@ async function confirmDelete() {
                 </span>
               </div>
 
-              <!-- User Bubble (right) -->
-              <div v-else-if="item.kind === 'user'" class="mine animate-oc-bubble-in">
-                <Bubble
-                  placement="end"
-                  variant="filled"
-                  shape="corner"
-                  class="oc-user-bubble w-full"
-                  :content="userText(item.blocks) || ' '"
+              <!-- Slack-style Left-Aligned User Message Row -->
+              <div
+                v-else-if="item.kind === 'user'"
+                class="group/msg relative flex items-start gap-3 px-3 rounded-[10px] transition-colors duration-100 hover:bg-hover/65 animate-oc-bubble-in"
+                :class="isCompactUserRow(idx) ? 'py-[3px]' : 'pt-2.5 pb-1.5 mt-1'"
+              >
+                <!-- Floating Hover Action Bar -->
+                <div
+                  v-if="userText(item.blocks)"
+                  class="absolute right-3 -top-3 z-10 inline-flex items-center gap-0.5 p-[3px] rounded-[8px] bg-surface-strong glass border border-solid border-line-strong shadow-card opacity-0 pointer-events-none group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto transition-opacity duration-120"
                 >
-                  <template #avatar>
-                    <div class="mt-[5px] w-8 h-8 rounded-full inline-flex items-center justify-center overflow-hidden flex-none bg-surface glass-sm border border-solid border-line-strong shadow-card text-ink-2">
-                      <img v-if="store.userAvatar" :src="store.userAvatar" alt="用户头像" class="w-full h-full object-cover block" />
-                      <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-[15px] h-[15px]">
-                        <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
-                        <circle cx="12" cy="7" r="4" />
-                      </svg>
+                  <Tooltip title="复制消息" :mouse-enter-delay="0.3">
+                    <button
+                      type="button"
+                      class="inline-grid place-items-center w-[24px] h-[24px] rounded-[5px] border-0 p-0 bg-transparent text-ink-2 cursor-pointer hover:bg-hover hover:text-ink"
+                      @click="copyText(item.id, userText(item.blocks))"
+                    >
+                      <Icon :icon="copiedItemId === item.id ? 'lucide:check' : 'lucide:copy'" :width="13" :height="13" :class="copiedItemId === item.id ? 'text-ok' : ''" />
+                    </button>
+                  </Tooltip>
+                </div>
+
+                <!-- Left Gutter: 36px Rounded-Square Avatar or Compact Hover Timestamp -->
+                <div class="w-[36px] flex-none flex justify-center">
+                  <div
+                    v-if="!isCompactUserRow(idx)"
+                    class="w-[36px] h-[36px] mt-[2px] rounded-[9px] inline-flex items-center justify-center overflow-hidden bg-surface-strong border border-solid border-line-strong shadow-card text-ink-2"
+                  >
+                    <img v-if="store.userAvatar" :src="store.userAvatar" alt="我" class="w-full h-full object-cover block" />
+                    <Icon v-else icon="lucide:user" :width="17" :height="17" />
+                  </div>
+                  <span
+                    v-else
+                    class="text-[10px] font-mono text-ink-3 leading-[22px] opacity-0 group-hover/msg:opacity-100 transition-opacity select-none"
+                  >
+                    {{ timeOnlyText(item.t) }}
+                  </span>
+                </div>
+
+                <!-- Right Content Column -->
+                <div class="min-w-0 flex-1">
+                  <div v-if="!isCompactUserRow(idx)" class="flex items-baseline gap-2 mb-0.5 leading-tight">
+                    <span class="text-[13.5px] fw-650 text-ink">你</span>
+                    <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(item.t) }}</span>
+                  </div>
+
+                  <div class="flex flex-col gap-2">
+                    <div
+                      v-if="item.blocks.some((b) => b.type === 'image')"
+                      class="oc-turn-imgs flex gap-[6px] flex-wrap justify-start"
+                    >
+                      <Image
+                        v-for="(img, imgIdx) in item.blocks.filter((b): b is Extract<Block, { type: 'image' }> => b.type === 'image')"
+                        :key="imgIdx"
+                        :src="`data:${img.mimeType};base64,${img.data}`"
+                        alt="附件图片"
+                      />
                     </div>
-                  </template>
-                  <template #content>
-                    <div class="flex flex-col gap-2">
-                      <div
-                        v-if="item.blocks.some((b) => b.type === 'image')"
-                        class="oc-turn-imgs flex gap-[6px] flex-wrap justify-start"
-                      >
-                        <Image
-                          v-for="(img, idx) in item.blocks.filter((b): b is Extract<Block, { type: 'image' }> => b.type === 'image')"
-                          :key="idx"
-                          :src="`data:${img.mimeType};base64,${img.data}`"
-                          alt="附件图片"
-                        />
-                      </div>
-                      <div v-if="userText(item.blocks)" class="user-text whitespace-pre-wrap break-words">
-                        <template v-for="(part, pi) in splitMentionParts(userText(item.blocks), item.mentions)" :key="pi">
-                          <span
-                            v-if="part.botName"
-                            class="inline px-1 rounded-[4px] bg-accent-soft text-accent fw-580"
-                          >@{{ part.botName }}</span>
-                          <template v-else>{{ part.text }}</template>
-                        </template>
-                      </div>
+                    <div v-if="userText(item.blocks)" class="user-text text-[14px] leading-[1.65] text-ink whitespace-pre-wrap break-words">
+                      <template v-for="(part, pi) in splitMentionParts(userText(item.blocks), item.mentions)" :key="pi">
+                        <button
+                          v-if="part.botName"
+                          type="button"
+                          class="oc-mention-pill inline-flex items-center px-1.5 py-[1px] mx-[1px] rounded-[5px] border-0 text-[13px] fw-580 cursor-pointer align-baseline"
+                          @click="insertMentionName(part.botName)"
+                        >@{{ part.botName }}</button>
+                        <template v-else>{{ part.text }}</template>
+                      </template>
                     </div>
-                  </template>
-                </Bubble>
+                  </div>
+                </div>
               </div>
 
-              <!-- Bot Run Bubble (left) -->
-              <div v-else-if="item.kind === 'bot_run'" class="group/turn min-w-0 animate-oc-bubble-in">
-                <Bubble
-                  placement="start"
-                  variant="borderless"
-                  class="oc-agent-bubble w-full"
-                  :content="spaceBotAnswerText(item) || ' '"
+              <!-- Slack-style Left-Aligned Bot Message Row -->
+              <div
+                v-else-if="item.kind === 'bot_run'"
+                class="group/msg relative flex items-start gap-3 px-3 pt-2.5 pb-2 mt-1 rounded-[10px] transition-colors duration-100 hover:bg-hover/65 animate-oc-bubble-in"
+                :class="isRunStreaming(item) ? 'bg-surface/45' : ''"
+              >
+                <!-- Slack Floating Hover Action Bar -->
+                <div
+                  class="absolute right-3 -top-3 z-10 inline-flex items-center gap-0.5 p-[3px] rounded-[8px] bg-surface-strong glass border border-solid border-line-strong shadow-card opacity-0 pointer-events-none group-hover/msg:opacity-100 group-hover/msg:pointer-events-auto transition-opacity duration-120"
                 >
-                  <template #avatar>
-                    <div class="relative flex-none">
-                      <BotAvatar
-                        :avatar="botAvatarOf(item.botId)"
-                        :name="item.botName"
-                        :size="32"
-                        :state="
-                          isRunStreaming(item)
-                            ? 'working'
-                            : item.end?.stopReason === 'error'
-                              ? 'sad'
-                              : 'idle'
-                        "
-                        :animated="isRunStreaming(item)"
-                        :halo="false"
-                        interactive
+                  <Tooltip v-if="isRunStreaming(item)" :title="`停止 @${item.botName}`" :mouse-enter-delay="0.25">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 h-[24px] px-2 rounded-[5px] border-0 bg-err-soft text-err text-[11px] fw-560 cursor-pointer hover:bg-err hover:text-white"
+                      @click="onStopBot(item.botId, item.botName)"
+                    >
+                      <Icon icon="lucide:square" :width="9" :height="9" />
+                      <span>停止</span>
+                    </button>
+                  </Tooltip>
+                  <Tooltip :title="`@${item.botName} 继续追问`" :mouse-enter-delay="0.3">
+                    <button
+                      type="button"
+                      class="inline-grid place-items-center w-[24px] h-[24px] rounded-[5px] border-0 p-0 bg-transparent text-ink-2 cursor-pointer hover:bg-hover hover:text-ink"
+                      @click="insertMentionName(item.botName)"
+                    >
+                      <Icon icon="lucide:at-sign" :width="13" :height="13" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip v-if="hasActivity(item)" :title="expandedActivity[item.id] ? '收起执行过程' : '查看执行过程'" :mouse-enter-delay="0.3">
+                    <button
+                      type="button"
+                      class="inline-grid place-items-center w-[24px] h-[24px] rounded-[5px] border-0 p-0 bg-transparent text-ink-2 cursor-pointer hover:bg-hover hover:text-ink"
+                      @click="toggleActivity(item.id)"
+                    >
+                      <Icon icon="lucide:workflow" :width="13" :height="13" />
+                    </button>
+                  </Tooltip>
+                  <Tooltip v-if="spaceBotAnswerText(item)" title="复制回复" :mouse-enter-delay="0.3">
+                    <button
+                      type="button"
+                      class="inline-grid place-items-center w-[24px] h-[24px] rounded-[5px] border-0 p-0 bg-transparent text-ink-2 cursor-pointer hover:bg-hover hover:text-ink"
+                      @click="copyText(item.id, spaceBotAnswerText(item))"
+                    >
+                      <Icon :icon="copiedItemId === item.id ? 'lucide:check' : 'lucide:copy'" :width="13" :height="13" :class="copiedItemId === item.id ? 'text-ok' : ''" />
+                    </button>
+                  </Tooltip>
+                </div>
+
+                <!-- Left Gutter: 36px Slack Rounded-Square Bot Avatar -->
+                <div class="relative w-[36px] flex-none mt-[2px]">
+                  <div
+                    class="w-[36px] h-[36px] rounded-[9px] bg-surface border border-solid grid place-items-center overflow-visible shadow-card"
+                    :class="item.isLead ? 'border-warn/40' : 'border-line'"
+                  >
+                    <BotAvatar
+                      :avatar="botAvatarOf(item.botId)"
+                      :name="item.botName"
+                      :size="32"
+                      :state="
+                        isRunStreaming(item)
+                          ? 'working'
+                          : item.end?.stopReason === 'error'
+                            ? 'sad'
+                            : 'idle'
+                      "
+                      :animated="isRunStreaming(item)"
+                      :halo="false"
+                      interactive
+                    />
+                  </div>
+                  <span
+                    v-if="item.isLead"
+                    class="absolute -top-1 -right-1 w-[15px] h-[15px] rounded-full bg-modal border border-solid border-warn/60 grid place-items-center text-warn shadow-card"
+                    title="空间超管"
+                  >
+                    <Icon icon="lucide:crown" :width="8.5" :height="8.5" />
+                  </span>
+                </div>
+
+                <!-- Right Content Column -->
+                <div class="min-w-0 flex-1">
+                  <!-- Author Header Line -->
+                  <div class="flex items-center gap-1.5 flex-wrap leading-tight mb-1">
+                    <button
+                      type="button"
+                      class="border-0 bg-transparent p-0 text-[13.5px] fw-650 text-ink cursor-pointer hover:underline underline-offset-2"
+                      @click="insertMentionName(item.botName)"
+                    >
+                      {{ item.botName }}
+                    </button>
+                    <span
+                      v-if="item.isLead"
+                      class="inline-flex items-center gap-0.5 px-1.5 h-[16px] rounded-[4px] bg-warn-soft text-warn text-[10px] fw-600"
+                    >
+                      超管
+                    </span>
+                    <span
+                      v-else
+                      class="inline-flex items-center px-1.5 h-[16px] rounded-[4px] bg-hover text-ink-3 text-[9.5px] fw-600 tracking-[0.02em]"
+                    >
+                      BOT
+                    </span>
+                    <span
+                      v-if="item.agentName"
+                      class="text-[10.5px] text-ink-3"
+                    >
+                      {{ item.agentName }}
+                    </span>
+                    <span
+                      v-if="sourceLabel(item)"
+                      class="text-[10.5px] text-ink-3 px-1.5 py-[1px] rounded-[4px] bg-hover/80"
+                    >
+                      {{ sourceLabel(item) }}
+                    </span>
+                    <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(item.startedAt) }}</span>
+                    <span v-if="runDurationText(item)" class="text-[10.5px] font-mono text-ink-3/80">
+                      · {{ runDurationText(item) }}
+                    </span>
+                    <span v-if="isRunStreaming(item)" class="inline-flex items-center gap-1.5 ml-0.5 text-[11px] text-ok fw-530">
+                      <span class="w-[5.5px] h-[5.5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
+                      <span>执行中</span>
+                    </span>
+                  </div>
+
+                  <!-- Dispatched Task Context Quote (Slack left-bar style) -->
+                  <div
+                    v-if="item.source === 'dispatch' && item.task"
+                    class="mb-2 pl-2.5 py-1 border-0 border-l-[3px] border-solid border-l-line-strong bg-hover/40 rounded-r-[6px] text-[12px] text-ink-2 leading-relaxed"
+                  >
+                    <span class="text-ink-3 fw-540">指派任务：</span>{{ item.task }}
+                  </div>
+
+                  <!-- Collapsed Execution Activity Chip -->
+                  <div v-if="hasActivity(item)" class="mb-1.5">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1.5 h-[22px] px-2 rounded-[6px] border border-solid border-line/70 bg-surface/60 text-[11px] text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:border-line-strong hover:text-ink-2"
+                      @click="toggleActivity(item.id)"
+                    >
+                      <Icon
+                        :icon="expandedActivity[item.id] ? 'lucide:chevron-down' : 'lucide:chevron-right'"
+                        :width="11"
+                        :height="11"
                       />
-                      <span
-                        v-if="item.isLead"
-                        class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-modal border border-solid border-line-strong grid place-items-center text-warn shadow-card"
-                        title="空间超管 Bot（Leader）"
-                      >
-                        <Icon icon="lucide:crown" :width="8" :height="8" />
-                      </span>
-                    </div>
-                  </template>
+                      <Icon icon="lucide:workflow" :width="11.5" :height="11.5" />
+                      <span>{{ activityLabel(item) }}</span>
+                    </button>
 
-                  <template #header>
-                    <div class="flex items-center gap-[6px] h-8 leading-none flex-wrap">
-                      <span class="text-[12.5px] fw-600 text-ink">{{ item.botName }}</span>
-                      <span
-                        v-if="item.isLead"
-                        class="inline-flex items-center gap-0.5 px-1.5 h-[17px] rounded-full bg-warn-soft text-warn text-[10px] fw-600"
-                      >
-                        <Icon icon="lucide:crown" :width="10" :height="10" />
-                        Lead
-                      </span>
-                      <span
-                        v-if="item.agentName"
-                        class="text-[10.5px] text-ink-3 px-1.5 py-[1px] rounded bg-hover border border-solid border-line"
-                      >
-                        {{ item.agentName }}
-                      </span>
-                      <span
-                        v-if="sourceLabel(item)"
-                        class="text-[10.5px] text-ink-3 px-1.5 py-[1px] rounded bg-hover"
-                      >
-                        {{ sourceLabel(item) }}
-                      </span>
-                      <span class="text-[10.5px] text-ink-3 font-mono">{{ timeText(item.startedAt) }}</span>
-                      <span v-if="isRunStreaming(item)" class="inline-flex items-center gap-[5px] text-[11px] text-ok">
-                        <span class="w-[5px] h-[5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
-                        <span>处理中</span>
-                      </span>
+                    <div
+                      v-if="expandedActivity[item.id]"
+                      class="oc-space-activity mt-1.5 pl-2.5 border-0 border-l-2 border-solid border-line flex flex-col items-start"
+                    >
+                      <ReasoningBlock
+                        v-if="activityThoughtText(item)"
+                        :text="activityThoughtText(item)"
+                        :live="isRunStreaming(item) && activityThinking(item)"
+                        :duration-sec="runReasoningSec(item)"
+                      />
+                      <ToolChain
+                        v-if="activityCalls(item).length"
+                        :calls="activityCalls(item)"
+                        :live="isRunStreaming(item)"
+                      />
                     </div>
-                  </template>
+                  </div>
 
-                  <template #content>
-                    <div class="min-w-0">
-                      <!-- Collapsed activity: thought + tool calls fold into one quiet line -->
-                      <button
-                        v-if="hasActivity(item)"
-                        type="button"
-                        class="inline-flex items-center gap-1 h-[20px] px-1.5 rounded-[6px] border-0 bg-transparent text-[11px] text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink-2"
-                        @click="toggleActivity(item.id)"
-                      >
-                        <Icon
-                          :icon="expandedActivity[item.id] ? 'lucide:chevron-down' : 'lucide:chevron-right'"
-                          :width="11"
-                          :height="11"
+                  <!-- Segments: Markdown Text, Plans, Dispatches, Permissions -->
+                  <div class="min-w-0">
+                    <template v-for="(seg, si) in item.segments" :key="seg.id">
+                      <div v-if="seg.kind === 'text' && cleanSegmentText(seg)" class="mb-[6px]">
+                        <TextBlock
+                          :content="cleanSegmentText(seg)"
+                          :streaming="isRunStreaming(item) && si === item.segments.length - 1"
                         />
-                        <Icon icon="lucide:workflow" :width="12" :height="12" />
-                        <span>{{ activityLabel(item) }}</span>
-                      </button>
-                      <!-- Expanded activity: thoughts merged into one block, tools into one chain -->
+                      </div>
+
+                      <PlanCard v-else-if="seg.kind === 'plan'" :entries="seg.entries" class="my-1.5" />
+
                       <div
-                        v-if="expandedActivity[item.id] && hasActivity(item)"
-                        class="oc-space-activity mt-0.5 mb-1.5 flex flex-col items-start"
+                        v-else-if="seg.kind === 'permission' && !seg.resolved"
+                        class="my-1.5 inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-[7px] border border-solid border-warn/35 bg-warn-soft/35 text-[11.5px] text-ink"
                       >
-                        <ReasoningBlock
-                          v-if="activityThoughtText(item)"
-                          :text="activityThoughtText(item)"
-                          :live="isRunStreaming(item) && activityThinking(item)"
-                          :duration-sec="runReasoningSec(item)"
-                        />
-                        <ToolChain
-                          v-if="activityCalls(item).length"
-                          :calls="activityCalls(item)"
-                          :live="isRunStreaming(item)"
-                        />
+                        <Icon icon="lucide:key-round" :width="12" :height="12" class="text-warn flex-none" />
+                        <span class="truncate">{{ seg.toolCall?.title || "权限请求" }}</span>
+                        <span class="flex-none text-[10.5px] fw-600 text-warn">等待下方确认</span>
                       </div>
 
-                      <!-- Body: final answer + dispatch / plan / permission blocks -->
-                      <div class="min-w-0">
-                        <div
-                          v-if="item.source === 'dispatch' && item.task"
-                          class="mb-2 px-2.5 py-1.5 rounded-[8px] border border-solid border-line bg-hover/70 text-[11.5px] text-ink-2"
-                        >
-                          <span class="text-ink-3">指派任务：</span>{{ item.task }}
-                        </div>
-
-                        <template v-for="(seg, si) in item.segments" :key="seg.id">
-                          <div v-if="seg.kind === 'text' && cleanSegmentText(seg)" class="mb-[6px]">
-                            <TextBlock
-                              :content="cleanSegmentText(seg)"
-                              :streaming="isRunStreaming(item) && si === item.segments.length - 1"
-                            />
-                          </div>
-
-                          <PlanCard v-else-if="seg.kind === 'plan'" :entries="seg.entries" class="my-1.5" />
-
-                          <div
-                            v-else-if="seg.kind === 'permission' && !seg.resolved"
-                            class="my-1 inline-flex items-center gap-1.5 max-w-full px-2 py-1 rounded-[7px] bg-hover text-[11.5px] text-ink-2"
-                          >
-                            <Icon icon="lucide:key-round" :width="12" :height="12" class="text-warn flex-none" />
-                            <span class="truncate">{{ seg.toolCall?.title || "权限请求" }}</span>
-                            <span class="flex-none text-[10.5px] fw-580 text-warn">等待确认</span>
-                          </div>
-
-                          <!-- Dispatch: system block with per-worker state & inline reply -->
-                          <div
-                            v-else-if="seg.kind === 'dispatch' && seg.dispatches.length"
-                            class="my-2 rounded-[10px] border border-solid border-line bg-surface-2/50 overflow-hidden"
-                          >
-                            <div class="px-2.5 py-[6px] flex items-center gap-1.5 text-[11px] fw-580 text-ink-2 border-0 border-b border-solid border-line">
-                              <Icon icon="lucide:git-branch" :width="12" :height="12" class="text-warn" />
-                              <span>任务派发 · {{ seg.dispatches.length }} 项</span>
-                            </div>
-                            <div
-                              v-for="(d, di) in seg.dispatches"
-                              :key="d.runId || di"
-                              class="px-2.5 py-1.5"
-                            >
-                              <button
-                                type="button"
-                                class="w-full flex items-start gap-2 rounded-[6px] border-0 bg-transparent p-0 text-left cursor-pointer transition-colors hover:bg-hover/70"
-                                @click="toggleDispatch(d.runId)"
-                              >
-                                <BotAvatar
-                                  :avatar="botAvatarOf(d.botId)"
-                                  :name="d.botName"
-                                  :size="18"
-                                  class="rounded-full flex-none mt-[1px]"
-                                />
-                                <span class="text-[12px] fw-580 text-ink flex-none">@{{ d.botName }}</span>
-                                <span class="text-[12px] text-ink-2 min-w-0 flex-1 truncate">{{ d.task }}</span>
-                                <span
-                                  v-if="dispatchRunState(d.runId)"
-                                  class="flex-none text-[10px] fw-600 px-1.5 rounded"
-                                  :class="
-                                    dispatchRunState(d.runId) === 'running'
-                                      ? 'text-ok bg-ok-soft'
-                                      : dispatchRunState(d.runId) === 'done'
-                                        ? 'text-ok'
-                                        : dispatchRunState(d.runId) === 'failed'
-                                          ? 'text-err bg-err-soft'
-                                          : 'text-ink-3'
-                                  "
-                                >
-                                  {{ dispatchStateLabel[dispatchRunState(d.runId)!] }}
-                                </span>
-                                <Icon
-                                  v-if="dispatchWorkerRun(d.runId)"
-                                  :icon="d.runId && expandedDispatch[d.runId] ? 'lucide:chevron-down' : 'lucide:chevron-right'"
-                                  :width="12"
-                                  :height="12"
-                                  class="text-ink-3 flex-none mt-[2px]"
-                                />
-                              </button>
-                              <div
-                                v-if="d.runId && expandedDispatch[d.runId] && dispatchWorkerRun(d.runId)"
-                                class="mt-1.5 ml-[26px] pl-2.5 border-0 border-l-2 border-solid border-line text-[12.5px] leading-relaxed text-ink-2 whitespace-pre-wrap break-words"
-                              >
-                                {{ workerReplyText(d.runId) || (dispatchRunState(d.runId) === "running" ? "执行中…" : "（无正文输出）") }}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div
-                            v-else-if="seg.kind === 'notice'"
-                            class="notice flex items-center gap-[7px] text-[12.5px] mt-[6px] mb-[8px]"
-                            :class="
-                              seg.level === 'error'
-                                ? 'text-err bg-err-soft rounded-[8px] px-[10px] py-[7px]'
-                                : seg.level === 'warn'
-                                  ? 'text-warn'
-                                  : 'text-ink-2'
-                            "
-                          >
-                            {{ seg.text }}
-                          </div>
-                        </template>
-
-                        <div
-                          v-if="isRunStreaming(item) && item.segments.length === 0"
-                          class="flex items-center gap-2 text-[13px] text-ink-3 pt-[2px] pb-[6px]"
-                        >
-                          <span class="inline-flex gap-[3px]">
-                            <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
-                            <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.15s]" />
-                            <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.3s]" />
+                      <!-- Slack Attachment Card for Dispatches -->
+                      <div
+                        v-else-if="seg.kind === 'dispatch' && seg.dispatches.length"
+                        class="my-2 rounded-[9px] border border-solid border-line border-l-[3px] border-l-warn bg-surface/65 overflow-hidden"
+                      >
+                        <div class="px-3 py-1.5 flex items-center justify-between gap-2 text-[11.5px] fw-580 text-ink-2 border-0 border-b border-solid border-line/80 bg-hover/40">
+                          <span class="inline-flex items-center gap-1.5">
+                            <Icon icon="lucide:git-branch" :width="12" :height="12" class="text-warn" />
+                            <span>任务派发</span>
                           </span>
-                          <span class="shimmer-text">正在思考并准备执行…</span>
+                          <span class="text-[10.5px] font-mono text-ink-3">{{ seg.dispatches.length }} 项子任务</span>
                         </div>
-
-                        <div
-                          v-if="item.end && item.end.stopReason !== 'end_turn' && item.end.stopReason !== 'cancelled'"
-                          class="notice flex items-center gap-[7px] text-[12.5px] mt-[6px] mb-[8px] text-err bg-err-soft rounded-[8px] px-[10px] py-[7px]"
-                        >
-                          <WarningOutlined />
-                          <span>{{ item.end.error || `回合结束：${item.end.stopReason}` }}</span>
-                        </div>
-                        <div
-                          v-else-if="item.end?.stopReason === 'cancelled'"
-                          class="notice flex items-center gap-[7px] text-[12px] text-ink-3 mt-[4px] mb-[6px]"
-                        >
-                          已停止生成
+                        <div class="divide-y divide-line/60">
+                          <div
+                            v-for="(d, di) in seg.dispatches"
+                            :key="d.runId || di"
+                            class="px-2.5 py-1.5"
+                          >
+                            <button
+                              type="button"
+                              class="w-full flex items-center gap-2 rounded-[6px] border-0 bg-transparent px-1 py-0.5 text-left cursor-pointer transition-colors hover:bg-hover/80"
+                              @click="toggleDispatch(d.runId)"
+                            >
+                              <span class="w-[20px] h-[20px] rounded-[5px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                                <BotAvatar :avatar="botAvatarOf(d.botId)" :name="d.botName" :size="17" :halo="false" />
+                              </span>
+                              <span class="text-[12px] fw-600 text-ink flex-none">@{{ d.botName }}</span>
+                              <span class="text-[12px] text-ink-2 min-w-0 flex-1 truncate">{{ d.task }}</span>
+                              <span
+                                v-if="dispatchRunState(d.runId)"
+                                class="flex-none text-[10px] fw-600 px-1.5 py-[1px] rounded-[4px]"
+                                :class="
+                                  dispatchRunState(d.runId) === 'running'
+                                    ? 'text-ok bg-ok-soft'
+                                    : dispatchRunState(d.runId) === 'done'
+                                      ? 'text-ok bg-ok-soft/60'
+                                      : dispatchRunState(d.runId) === 'failed'
+                                        ? 'text-err bg-err-soft'
+                                        : 'text-ink-3 bg-hover'
+                                "
+                              >
+                                {{ dispatchStateLabel[dispatchRunState(d.runId)!] }}
+                              </span>
+                              <Icon
+                                v-if="dispatchWorkerRun(d.runId)"
+                                :icon="d.runId && expandedDispatch[d.runId] ? 'lucide:chevron-down' : 'lucide:chevron-right'"
+                                :width="12"
+                                :height="12"
+                                class="text-ink-3 flex-none"
+                              />
+                            </button>
+                            <div
+                              v-if="d.runId && expandedDispatch[d.runId] && dispatchWorkerRun(d.runId)"
+                              class="mt-1.5 ml-[28px] pl-2.5 py-1 border-0 border-l-2 border-solid border-line text-[12.5px] leading-relaxed text-ink-2 whitespace-pre-wrap break-words selectable"
+                            >
+                              {{ workerReplyText(d.runId) || (dispatchRunState(d.runId) === "running" ? "执行中…" : "（无正文输出）") }}
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </template>
 
-                  <template v-if="!isRunStreaming(item) && spaceBotAnswerText(item)" #footer>
-                    <div class="flex items-center gap-1 h-[24px] opacity-65 group-hover/turn:opacity-100 transition-opacity">
-                      <Actions :items="copyActionItems(item)" variant="borderless" class="oc-actions" />
-                      <span v-if="runDurationText(item)" class="text-[11px] text-ink-3 ml-1 font-mono">
-                        {{ runDurationText(item) }}
+                      <div
+                        v-else-if="seg.kind === 'notice'"
+                        class="notice flex items-center gap-[7px] text-[12.5px] mt-[6px] mb-[8px]"
+                        :class="
+                          seg.level === 'error'
+                            ? 'text-err bg-err-soft rounded-[8px] px-[10px] py-[7px]'
+                            : seg.level === 'warn'
+                              ? 'text-warn'
+                              : 'text-ink-2'
+                        "
+                      >
+                        {{ seg.text }}
+                      </div>
+                    </template>
+
+                    <div
+                      v-if="isRunStreaming(item) && item.segments.length === 0"
+                      class="flex items-center gap-2 text-[13px] text-ink-3 py-1"
+                    >
+                      <span class="inline-flex gap-[3px]">
+                        <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
+                        <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.15s]" />
+                        <i class="w-[4.5px] h-[4.5px] rounded-full bg-ink-3 animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.3s]" />
                       </span>
+                      <span class="shimmer-text">正在思考并准备执行…</span>
                     </div>
-                  </template>
-                </Bubble>
+
+                    <div
+                      v-if="item.end && item.end.stopReason !== 'end_turn' && item.end.stopReason !== 'cancelled'"
+                      class="notice flex items-center gap-[7px] text-[12.5px] mt-[6px] mb-[4px] text-err bg-err-soft rounded-[8px] px-[10px] py-[7px]"
+                    >
+                      <WarningOutlined />
+                      <span>{{ item.end.error || `回合结束：${item.end.stopReason}` }}</span>
+                    </div>
+                    <div
+                      v-else-if="item.end?.stopReason === 'cancelled'"
+                      class="notice flex items-center gap-[6px] text-[11.5px] text-ink-3 mt-[4px]"
+                    >
+                      <Icon icon="lucide:ban" :width="11.5" :height="11.5" />
+                      <span>已停止生成</span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </template>
-            <div class="h-4 flex-none" />
+            <div class="h-3 flex-none" />
           </div>
         </MessageScroller>
       </div>
 
-      <!-- Bottom Composer Area -->
-      <div class="flex-none relative px-5 pb-[14px] bg-transparent z-10">
-        <div class="max-w-content mx-auto relative">
+      <!-- Slack-style Bottom Composer Area -->
+      <div class="flex-none relative px-4 pb-3 pt-1 bg-transparent z-10">
+        <div class="max-w-[960px] mx-auto relative">
           <!-- Pending Permission Requests Deck -->
           <div
             v-if="pendingPerms.length > 0"
-            class="mb-2 rounded-[12px] border border-solid border-warn/45 bg-surface-strong glass shadow-card p-2.5 flex flex-col gap-2"
+            class="mb-2 rounded-[10px] border border-solid border-warn/45 bg-surface-strong glass shadow-card p-2.5 flex flex-col gap-2"
           >
             <div
               v-for="p in pendingPerms"
@@ -1278,8 +1526,10 @@ async function confirmDelete() {
               class="flex items-center justify-between gap-2 flex-wrap"
             >
               <div class="flex items-center gap-2 min-w-0">
-                <BotAvatar :avatar="botAvatarOf(p.botId)" :name="p.botName" :size="20" state="notifying" class="rounded-full flex-none" />
-                <span class="text-[12px] fw-580 text-ink flex-none">{{ p.botName }}</span>
+                <span class="w-[22px] h-[22px] rounded-[6px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                  <BotAvatar :avatar="botAvatarOf(p.botId)" :name="p.botName" :size="18" state="notifying" :halo="false" />
+                </span>
+                <span class="text-[12px] fw-600 text-ink flex-none">{{ p.botName }}</span>
                 <span class="text-[12px] text-ink-2 truncate">请求权限：{{ p.title }}</span>
                 <span v-if="p.detail" class="text-[11px] font-mono text-ink-3 truncate max-w-[200px]">{{ p.detail }}</span>
               </div>
@@ -1309,31 +1559,65 @@ async function confirmDelete() {
             </div>
           </div>
 
-          <!-- @ Mention Autocomplete Popup -->
+          <!-- Slack-style Live Typing / Working Strip -->
+          <div
+            v-if="runningMembers.length > 0"
+            class="mb-1.5 px-2.5 py-1 flex items-center justify-between gap-2 text-[11.5px] text-ink-2"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="inline-flex items-center gap-[3px] flex-none">
+                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
+                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.15s]" />
+                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.3s]" />
+              </span>
+              <span class="truncate">
+                <span class="fw-580 text-ink">{{ runningMembers.map((m) => m.botName).join("、") }}</span>
+                正在协作处理中…
+              </span>
+            </div>
+            <button
+              type="button"
+              class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border border-solid border-err/30 bg-err-soft text-err text-[11px] fw-560 cursor-pointer flex-none transition-opacity hover:opacity-85"
+              @click="onStopAll"
+            >
+              <Icon icon="lucide:square" :width="8.5" :height="8.5" />
+              <span>停止全部</span>
+            </button>
+          </div>
+
+          <!-- @ Mention Autocomplete Popup (solid opaque surface) -->
           <div
             v-if="mentionOpen && filteredMentionTargets.length > 0"
-            class="absolute left-0 bottom-full mb-2 w-[290px] max-h-[240px] overflow-y-auto rounded-[12px] bg-surface-strong glass border border-solid border-line-strong shadow-pop p-1.5 z-30 flex flex-col gap-0.5"
+            class="absolute left-0 bottom-full mb-2 w-[310px] max-h-[250px] overflow-y-auto rounded-[11px] bg-modal border border-solid border-line-strong shadow-pop p-1.5 z-30 flex flex-col gap-0.5"
           >
             <div class="px-2 py-1 text-[10.5px] text-ink-3 flex items-center justify-between">
-              <span>选择要 @ 呼叫的成员</span>
+              <span>提及空间成员</span>
               <span class="font-mono">↑↓ Enter</span>
             </div>
             <button
               v-for="(t, idx) in filteredMentionTargets"
               :key="t.id"
               type="button"
-              class="w-full px-2 py-1.5 rounded-[8px] border-0 flex items-center gap-2 text-left cursor-pointer transition-colors"
+              class="w-full px-2 py-1.5 rounded-[8px] border-0 flex items-center gap-2.5 text-left cursor-pointer transition-colors"
               :class="idx === mentionIndex ? 'bg-active text-ink' : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'"
               @mousedown.prevent="insertMentionName(t.name)"
               @mouseenter="mentionIndex = idx"
             >
-              <BotAvatar :avatar="t.avatar" :name="t.name" :size="22" class="rounded-full flex-none" />
+              <div class="relative flex-none">
+                <span class="w-[26px] h-[26px] rounded-[7px] bg-surface border border-solid border-line grid place-items-center">
+                  <BotAvatar :avatar="t.avatar" :name="t.name" :size="22" :halo="false" />
+                </span>
+                <span
+                  class="absolute -right-[1.5px] -bottom-[1.5px] w-[7px] h-[7px] rounded-full border border-solid border-modal"
+                  :class="memberStatusOf(t.id) === 'running' || memberStatusOf(t.id) === 'ready' ? 'bg-ok' : 'bg-ink-3/50'"
+                />
+              </div>
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-1.5">
-                  <span class="text-[12.5px] fw-560 truncate">{{ t.name }}</span>
+                  <span class="text-[12.5px] fw-580 truncate">{{ t.name }}</span>
                   <span
                     v-if="t.isLead"
-                    class="inline-flex items-center gap-0.5 px-1 h-[15px] rounded bg-warn-soft text-warn text-[9.5px] fw-600"
+                    class="inline-flex items-center gap-0.5 px-1 h-[15px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600"
                   >
                     超管
                   </span>
@@ -1361,8 +1645,10 @@ async function confirmDelete() {
             </div>
           </div>
 
+          <!-- Composer Box (matching Chat Composer.vue) -->
           <div
             class="relative z-2 border border-solid border-line-strong bg-surface glass rounded-[18px] shadow-composer transition-all duration-180 ease-oc overflow-hidden focus-within:bg-surface-strong focus-within:border-[color-mix(in_srgb,var(--ink)_28%,var(--border-strong))] focus-within:shadow-[var(--shadow-composer),0_0_0_3px_var(--accent-soft)]"
+            @keydown.capture="onComposerKeydownCapture"
             @compositionstart.capture="onCompositionStart"
             @compositionend.capture="onCompositionEnd"
           >
@@ -1375,61 +1661,77 @@ async function confirmDelete() {
               :submit-type="sendKey"
               :auto-size="senderAutoSize"
               :on-change="onDraftChange"
-              :on-submit="onSend"
+              :on-submit="onSenderSubmit"
               :on-paste-file="onPasteFile"
               :on-key-down="onComposerKeydown"
             >
               <template #suffix><span class="hidden" /></template>
               <template #footer>
-                <div class="flex items-center justify-between gap-2 min-h-8">
-                  <div class="flex items-center gap-1 text-[11.5px] text-ink-3 min-w-0">
-                    <Tooltip title="插入 @ 提及成员" :mouse-enter-delay="0.35">
-                      <button
-                        type="button"
-                        class="inline-flex items-center gap-1 h-7 px-2 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-2 text-[11.5px] cursor-pointer transition-colors hover:bg-hover hover:border-line hover:text-ink"
-                        @click="openMentionPicker"
-                      >
-                        <span class="font-mono fw-600">@</span>
-                        <span>提及</span>
-                      </button>
-                    </Tooltip>
-                    <Tooltip title="添加图片" :mouse-enter-delay="0.35">
-                      <button
-                        type="button"
-                        class="inline-grid place-items-center w-7 h-7 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-2 cursor-pointer transition-colors hover:bg-hover hover:border-line hover:text-ink p-0"
-                        @click="imageInput?.click()"
-                      >
-                        <Icon icon="lucide:image" :width="14" :height="14" />
-                      </button>
-                    </Tooltip>
-                    <input
-                      ref="imageInput"
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      hidden
-                      @change="(e) => { const el = e.target as HTMLInputElement; void onImageFiles(el.files); el.value = ''; }"
-                    />
-                    <span class="truncate ml-1 hidden sm:inline">
-                      默认调度：<span class="text-ink-2">{{ leadMember?.botName || "未设置" }}</span>
-                    </span>
-                  </div>
-
-                  <div class="flex items-center gap-1.5 flex-none">
+                <div class="flex items-center gap-[6px] min-h-8 min-w-0">
+                  <Tooltip title="添加图片附件（支持粘贴）" :mouse-enter-delay="0.3">
                     <button
                       type="button"
-                      class="inline-flex items-center gap-1 h-7 px-3 rounded-[8px] border-0 bg-ink-solid text-ink-inv text-[12px] fw-560 cursor-pointer transition-opacity hover:opacity-90 disabled:opacity-35 disabled:cursor-not-allowed"
-                      :disabled="!draft.trim() && attachedImages.length === 0"
-                      @click="onSend()"
+                      class="inline-grid place-items-center w-7 h-7 border border-solid border-transparent rounded-[8px] bg-transparent text-ink-2 cursor-pointer transition-colors duration-140 hover:bg-hover hover:border-line hover:text-ink p-0 flex-none"
+                      aria-label="添加图片附件"
+                      @click="imageInput?.click()"
                     >
-                      <Icon icon="lucide:arrow-up" :width="13" :height="13" />
-                      <span>发送</span>
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="w-[15px] h-[15px] flex-none">
+                        <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                      </svg>
                     </button>
+                  </Tooltip>
+                  <Tooltip title="提及协作成员 (@)" :mouse-enter-delay="0.3">
+                    <button
+                      type="button"
+                      class="inline-grid place-items-center w-7 h-7 border border-solid border-transparent rounded-[8px] bg-transparent text-ink-2 cursor-pointer transition-colors duration-140 hover:bg-hover hover:border-line hover:text-ink p-0 flex-none"
+                      aria-label="提及协作成员"
+                      @click="openMentionPicker"
+                    >
+                      <Icon icon="lucide:at-sign" :width="15" :height="15" />
+                    </button>
+                  </Tooltip>
+                  <input
+                    ref="imageInput"
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    @change="(e) => { const el = e.target as HTMLInputElement; void onImageFiles(el.files); el.value = ''; }"
+                  />
+
+                  <span class="flex-1" />
+
+                  <div class="inline-flex items-center gap-[5px] flex-none">
+                    <Tooltip v-if="anyRunning && !draft.trim() && attachedImages.length === 0" title="停止全部正在运行的成员" :mouse-enter-delay="0.3">
+                      <button
+                        type="button"
+                        class="w-[30px] h-[30px] rounded-full border-0 p-0 bg-ink-solid text-ink-inv inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-oc hover:scale-[1.04] active:scale-[0.96]"
+                        aria-label="停止全部"
+                        @click="onStopAll"
+                      >
+                        <span class="w-[9px] h-[9px] rounded-[2px] bg-ink-inv" />
+                      </button>
+                    </Tooltip>
+                    <Tooltip v-else :title="sendKey === 'enter' ? '发送 (Enter)' : `发送 (${isMac ? '⌘' : 'Ctrl'}↵)`" :mouse-enter-delay="0.3">
+                      <button
+                        type="button"
+                        class="w-[30px] h-[30px] rounded-full border-0 p-0 bg-ink-solid text-ink-inv inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-oc hover:not-disabled:scale-[1.04] active:not-disabled:scale-[0.96] disabled:bg-hover disabled:text-ink-3 disabled:cursor-not-allowed disabled:opacity-65"
+                        aria-label="发送"
+                        :disabled="!draft.trim() && attachedImages.length === 0"
+                        @click="onSendClick"
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" class="w-[14px] h-[14px]">
+                          <line x1="12" y1="19" x2="12" y2="5" />
+                          <polyline points="5 12 12 5 19 12" />
+                        </svg>
+                      </button>
+                    </Tooltip>
                   </div>
                 </div>
               </template>
             </Sender>
           </div>
+
         </div>
       </div>
     </div>
@@ -1465,9 +1767,42 @@ async function confirmDelete() {
         v-model="renameValue"
         type="text"
         class="w-full mt-1 border border-solid border-line rounded-[8px] bg-surface text-ink text-[13px] px-[10px] py-[7px] outline-none focus:border-ink-solid"
-        placeholder="会话名称"
+        placeholder="输入会话名称"
         @keydown.enter="submitRename"
       />
+    </Modal>
+
+    <Modal
+      :open="archiveSessionOpen"
+      title="归档当前会话？"
+      :width="380"
+      centered
+      ok-text="归档"
+      cancel-text="取消"
+      :confirm-loading="sessionActionBusy"
+      @ok="confirmArchiveSession"
+      @cancel="archiveSessionOpen = false"
+    >
+      <p class="m-0 text-[13px] text-ink-2">
+        归档后「{{ session?.name }}」将从活跃列表隐藏，可随时在侧栏「已归档」中查看或恢复。
+      </p>
+    </Modal>
+
+    <Modal
+      :open="deleteSessionOpen"
+      title="删除当前会话？"
+      :width="380"
+      centered
+      ok-text="删除"
+      cancel-text="取消"
+      :ok-button-props="{ danger: true }"
+      :confirm-loading="sessionActionBusy"
+      @ok="confirmDeleteSession"
+      @cancel="deleteSessionOpen = false"
+    >
+      <p class="m-0 text-[13px] text-ink-2">
+        将删除会话「{{ session?.name }}」及其全部聊天记录，空间成员与共享记忆（MEMORY.md）不受影响。
+      </p>
     </Modal>
   </div>
 </template>
@@ -1481,5 +1816,20 @@ async function confirmDelete() {
 }
 .oc-space-activity > :deep(* + *) {
   margin-top: 4px !important;
+}
+.oc-mention-pill {
+  background: color-mix(in srgb, #6366f1 12%, transparent);
+  color: #4f46e5;
+  transition: background-color 0.14s var(--ease);
+}
+.oc-mention-pill:hover {
+  background: color-mix(in srgb, #6366f1 22%, transparent);
+}
+:global(:root[data-theme="dark"]) .oc-mention-pill {
+  background: color-mix(in srgb, #818cf8 16%, transparent);
+  color: #a5b4fc;
+}
+:global(:root[data-theme="dark"]) .oc-mention-pill:hover {
+  background: color-mix(in srgb, #818cf8 26%, transparent);
 }
 </style>

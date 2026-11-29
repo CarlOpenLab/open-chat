@@ -452,6 +452,11 @@ func (a *API) RenameSpaceSession(id, sessionID, name string) error {
 	return a.h.renameSpaceSession(id, sessionID, name)
 }
 
+// ArchiveSpaceSession archives or unarchives one session of a space.
+func (a *API) ArchiveSpaceSession(id, sessionID string, archived bool) error {
+	return a.h.archiveSpaceSession(id, sessionID, archived)
+}
+
 // DeleteSpaceSession removes one session (never the last remaining one) and
 // closes its member connections.
 func (a *API) DeleteSpaceSession(id, sessionID string) error {

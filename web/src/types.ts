@@ -62,6 +62,7 @@ export interface SpaceSession {
   id: string;
   name: string;
   preview?: string;
+  archived?: boolean;
   createdAt: number;
   updatedAt: number;
 }
