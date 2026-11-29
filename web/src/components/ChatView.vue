@@ -1005,7 +1005,7 @@ async function changeDir(path: string) {
                   <button
                     v-if="wtPanelStatus?.branch || meta.worktreeBranch"
                     type="button"
-                    class="inline-grid place-items-center w-5 h-5 border-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
+                    class="inline-grid place-items-center w-5 h-5 border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
                     aria-label="复制分支名"
                     @click="copyWorktreeBranch"
                   >
@@ -1041,7 +1041,7 @@ async function changeDir(path: string) {
               <Tooltip title="复制目录路径" :mouse-enter-delay="0.3">
                 <button
                   type="button"
-                  class="inline-grid place-items-center w-5 h-5 border-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
+                  class="inline-grid place-items-center w-5 h-5 border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
                   aria-label="复制目录路径"
                   @click="copyWorktreePath(meta.cwd)"
                 >

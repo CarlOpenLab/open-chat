@@ -412,29 +412,50 @@ func (a *API) DeleteSpace(id string) error {
 	return a.h.deleteSpace(id)
 }
 
-// OpenSpace returns a space's metadata, transcript, and live member states.
-func (a *API) OpenSpace(id string) (SpaceDetail, error) {
-	return a.h.openSpace(id)
+// OpenSpace returns a space's metadata, one session's transcript, the session
+// list, and live member states. An empty sessionID opens the space's active
+// (or most recent) session.
+func (a *API) OpenSpace(id, sessionID string) (SpaceDetail, error) {
+	return a.h.openSpace(id, sessionID)
 }
 
-// SendSpace sends a user message to a space, routing to explicitly @-mentioned bots or the Lead Agent.
-func (a *API) SendSpace(ctx context.Context, id string, blocks []Block) error {
-	return a.h.sendSpaceMessage(context.WithoutCancel(ctx), id, blocks)
+// SendSpace sends a user message to one session of a space, routing to
+// explicitly @-mentioned bots or the Lead Agent.
+func (a *API) SendSpace(ctx context.Context, id, sessionID string, blocks []Block) error {
+	return a.h.sendSpaceMessage(context.WithoutCancel(ctx), id, sessionID, blocks)
 }
 
-// CancelSpace stops all running bots in a space and cancels pending Lead callbacks.
-func (a *API) CancelSpace(ctx context.Context, id string) error {
-	return a.h.cancelSpace(context.WithoutCancel(ctx), id)
+// CancelSpaceSession stops all running bots in one space session and cancels
+// its pending Lead callbacks.
+func (a *API) CancelSpaceSession(ctx context.Context, id, sessionID string) error {
+	return a.h.cancelSpaceSession(context.WithoutCancel(ctx), id, sessionID)
 }
 
-// CancelSpaceBot stops a single running bot in a space.
-func (a *API) CancelSpaceBot(ctx context.Context, id, botID string) error {
-	return a.h.cancelSpaceBot(context.WithoutCancel(ctx), id, botID)
+// CancelSpaceBot stops a single running bot inside one space session.
+func (a *API) CancelSpaceBot(ctx context.Context, id, sessionID, botID string) error {
+	return a.h.cancelSpaceBot(context.WithoutCancel(ctx), id, sessionID, botID)
 }
 
-// RespondSpace answers a permission request raised by a specific bot inside a space.
-func (a *API) RespondSpace(ctx context.Context, id, botID, requestID, optionID string) error {
-	return a.h.respondSpacePermission(context.WithoutCancel(ctx), id, botID, requestID, optionID)
+// RespondSpace answers a permission request raised by a specific bot inside one
+// space session.
+func (a *API) RespondSpace(ctx context.Context, id, sessionID, botID, requestID, optionID string) error {
+	return a.h.respondSpacePermission(context.WithoutCancel(ctx), id, sessionID, botID, requestID, optionID)
+}
+
+// NewSpaceSession appends a fresh collaboration thread to a space.
+func (a *API) NewSpaceSession(id, name string) (SpaceSession, error) {
+	return a.h.newSpaceSession(id, name)
+}
+
+// RenameSpaceSession renames one session of a space.
+func (a *API) RenameSpaceSession(id, sessionID, name string) error {
+	return a.h.renameSpaceSession(id, sessionID, name)
+}
+
+// DeleteSpaceSession removes one session (never the last remaining one) and
+// closes its member connections.
+func (a *API) DeleteSpaceSession(id, sessionID string) error {
+	return a.h.deleteSpaceSession(id, sessionID)
 }
 
 // GetSpaceFiles returns a space's on-disk SOUL.md, MEMORY.md, and ROSTER.md.
@@ -465,11 +486,6 @@ func (a *API) ArchiveSpace(id string, archived bool) (Space, error) {
 	}
 	a.h.pushSpaceMeta(sp)
 	return a.h.decorateSpace(sp), nil
-}
-
-// SummarizeSpaceMemory asks the space's Lead Agent to distill recent decisions into MEMORY.md.
-func (a *API) SummarizeSpaceMemory(ctx context.Context, id string) error {
-	return a.h.summarizeSpaceMemory(context.WithoutCancel(ctx), id)
 }
 
 // ListDir lists the subdirectories of path, for the folder picker.

@@ -475,7 +475,7 @@ const activeNav = computed(() => {
           </div>
           <button
             type="button"
-            class="inline-grid place-items-center w-7 h-7 border-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
+            class="inline-grid place-items-center w-7 h-7 border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
             aria-label="关闭设置"
             @click="emit('update:open', false)"
           >
@@ -516,7 +516,7 @@ const activeNav = computed(() => {
                 <span class="flex-1" />
                 <Tooltip v-if="!a.custom" title="自定义启动命令">
                   <button
-                    class="inline-grid place-items-center w-6 h-6 border-0 rounded-[6px] cursor-pointer text-[12px] transition-colors duration-120"
+                    class="inline-grid place-items-center w-6 h-6 border-0 p-0 rounded-[6px] cursor-pointer text-[12px] transition-colors duration-120"
                     :class="
                       editingCmd[a.id] || Boolean(overrideOf(a.id).command)
                         ? 'bg-active text-ink'
@@ -746,7 +746,7 @@ const activeNav = computed(() => {
                 </template>
                 <Tooltip v-if="r.canUninstall" :title="`通过 ${channelText(r.channel)} 卸载`">
                   <button
-                    class="inline-grid place-items-center w-6 h-6 border-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer text-[12px] transition-colors duration-120 hover:not-disabled:bg-err-soft hover:not-disabled:text-err disabled:opacity-40 disabled:cursor-not-allowed"
+                    class="inline-grid place-items-center w-6 h-6 border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer text-[12px] transition-colors duration-120 hover:not-disabled:bg-err-soft hover:not-disabled:text-err disabled:opacity-40 disabled:cursor-not-allowed"
                     :disabled="upgradingAll || inspectingUpdates || isAgentUpdating(r.id)"
                     @click="uninstallTarget = r"
                   >

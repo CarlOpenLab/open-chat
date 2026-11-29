@@ -15,6 +15,7 @@ import {
   LinkOutlined,
   PlusOutlined,
   ReloadOutlined,
+  RobotOutlined,
   SearchOutlined,
   UndoOutlined,
 } from "@antdv-next/icons";
@@ -29,6 +30,7 @@ import { isDark, store } from "../store";
 import type { WorkspaceFileInfo, WorkspaceNode } from "../types";
 import CodeEditor from "./CodeEditor.vue";
 import FilePreview, { type RichPreviewKind } from "./FilePreview.vue";
+import SpaceBotList from "./SpaceBotList.vue";
 import TerminalPane from "./TerminalPane.vue";
 
 type PreviewKind = RichPreviewKind | "code";
@@ -924,6 +926,22 @@ async function refreshFiles() {
     <header class="flex-none h-titlebar flex items-center gap-2 pl-[14px] pr-[10px] border-0 border-b border-solid border-line">
       <div class="inline-flex items-stretch gap-4 h-full flex-none" role="tablist" aria-label="工作区视图">
         <button
+          v-if="store.navMode === 'space'"
+          type="button"
+          role="tab"
+          class="relative inline-flex items-center gap-[6px] h-full px-[2px] border-0 bg-transparent text-[12.5px] cursor-pointer transition-colors duration-160 ease-oc"
+          :class="store.workspaceTab === 'bots' ? 'text-ink fw-580' : 'text-ink-3 font-medium hover:text-ink-2'"
+          :aria-selected="store.workspaceTab === 'bots'"
+          @click="store.workspaceTab = 'bots'"
+        >
+          <RobotOutlined />
+          <span>Bot</span>
+          <span
+            class="absolute left-0 right-0 -bottom-[1px] h-[2px] rounded-t-[2px] bg-ink transition-all duration-160 ease-oc"
+            :class="store.workspaceTab === 'bots' ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'"
+          />
+        </button>
+        <button
           type="button"
           role="tab"
           class="relative inline-flex items-center gap-[6px] h-full px-[2px] border-0 bg-transparent text-[12.5px] cursor-pointer transition-colors duration-160 ease-oc"
@@ -961,17 +979,21 @@ async function refreshFiles() {
         <Tooltip v-if="store.workspaceTab === 'files'" title="刷新目录" :mouse-enter-delay="0.35">
           <button
             type="button"
-            class="inline-grid place-items-center w-[26px] h-[26px] border-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer text-[13px] transition-colors duration-120 hover:not-disabled:bg-hover hover:not-disabled:text-ink disabled:opacity-45 disabled:cursor-not-allowed"
+            class="inline-grid place-items-center w-[26px] h-[26px] border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer text-[13px] transition-colors duration-120 hover:not-disabled:bg-hover hover:not-disabled:text-ink disabled:opacity-45 disabled:cursor-not-allowed"
             :disabled="loadingTree || !props.cwd"
             @click="refreshFiles"
           >
             <ReloadOutlined :spin="loadingTree" />
           </button>
         </Tooltip>
-        <Tooltip v-else title="新建终端" :mouse-enter-delay="0.35">
+        <Tooltip
+          v-else-if="store.workspaceTab === 'terminal'"
+          title="新建终端"
+          :mouse-enter-delay="0.35"
+        >
           <button
             type="button"
-            class="inline-grid place-items-center w-[26px] h-[26px] border-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer text-[13px] transition-colors duration-120 hover:bg-hover hover:text-ink"
+            class="inline-grid place-items-center w-[26px] h-[26px] border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer text-[13px] transition-colors duration-120 hover:bg-hover hover:text-ink"
             @click="onNewTerminal"
           >
             <PlusOutlined />
@@ -980,7 +1002,7 @@ async function refreshFiles() {
         <Tooltip title="收起面板" :mouse-enter-delay="0.35">
           <button
             type="button"
-            class="inline-grid place-items-center w-[26px] h-[26px] border-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer text-[13px] transition-colors duration-120 hover:bg-hover hover:text-ink"
+            class="inline-grid place-items-center w-[26px] h-[26px] border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer text-[13px] transition-colors duration-120 hover:bg-hover hover:text-ink"
             @click="emit('close')"
           >
             <CloseOutlined />
@@ -990,6 +1012,11 @@ async function refreshFiles() {
     </header>
 
     <div class="flex-1 min-h-0 flex flex-col">
+      <!-- Bots Tab (space mode only): chat-list style member roster with live status -->
+      <div v-show="store.navMode === 'space' && store.workspaceTab === 'bots'" class="flex-1 min-h-0 flex flex-col">
+        <SpaceBotList />
+      </div>
+
       <!-- Files Tab -->
       <div v-show="store.workspaceTab === 'files'" class="flex-1 min-h-0 flex flex-col">
         <div
@@ -1012,7 +1039,7 @@ async function refreshFiles() {
             <button
               v-if="filterText"
               type="button"
-              class="inline-grid place-items-center w-4 h-4 border-0 rounded-full bg-hover text-ink-3 text-[9px] cursor-pointer hover:bg-active hover:text-ink"
+              class="inline-grid place-items-center w-4 h-4 border-0 p-0 rounded-full bg-hover text-ink-3 text-[9px] cursor-pointer hover:bg-active hover:text-ink"
               @click="filterText = ''"
             >
               <CloseOutlined />

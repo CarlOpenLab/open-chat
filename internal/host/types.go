@@ -63,10 +63,24 @@ type Space struct {
 	Pinned              bool     `json:"pinned,omitempty"`
 	Archived            bool     `json:"archived,omitempty"`
 	Preview             string   `json:"preview,omitempty"`
+	// Last opened session; persisted so reopening the space restores context.
+	ActiveSessionID string `json:"activeSessionId,omitempty"`
 	// Live derived fields (not persisted):
-	Status        string   `json:"status"`
-	RunningBotIDs []string `json:"runningBotIds,omitempty"`
-	Pending       int      `json:"pending,omitempty"`
+	Status         string         `json:"status"`
+	RunningBotIDs  []string       `json:"runningBotIds,omitempty"`
+	Pending        int            `json:"pending,omitempty"`
+	Sessions       []SpaceSession `json:"sessions,omitempty"`
+}
+
+// SpaceSession is one collaboration thread inside a space: its own transcript
+// and fresh member agent contexts, while the space's members / SOUL / MEMORY
+// stay shared.
+type SpaceSession struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Preview   string `json:"preview,omitempty"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 // SpaceInput carries user-editable fields when creating or updating a Space.
@@ -107,14 +121,17 @@ type SpaceMemberLive struct {
 	Status      string `json:"status"` // idle | connecting | ready | running | error
 	Error       string `json:"error,omitempty"`
 	Pending     int    `json:"pending,omitempty"`
+	Queued      int    `json:"queued,omitempty"` // invokes waiting in the member's queue
 	ActiveRunID string `json:"activeRunId,omitempty"`
 }
 
-// SpaceDetail is a space with its transcript and live member states.
+// SpaceDetail is a space with one session's transcript and live member states.
 type SpaceDetail struct {
-	Space   Space             `json:"space"`
-	Events  []Event           `json:"events"`
-	Members []SpaceMemberLive `json:"members"`
+	Space    Space             `json:"space"`
+	Session  SpaceSession      `json:"session"`
+	Sessions []SpaceSession    `json:"sessions"`
+	Events   []Event           `json:"events"`
+	Members  []SpaceMemberLive `json:"members"`
 }
 
 // SpaceMemberState tracks per-member ACP session and lazy sync cursors on disk.
@@ -126,6 +143,7 @@ type SpaceMemberState struct {
 	MemoryHash   string `json:"memoryHash,omitempty"`
 	RosterHash   string `json:"rosterHash,omitempty"`
 	BotFilesHash string `json:"botFilesHash,omitempty"`
+	RulesHash    string `json:"rulesHash,omitempty"`
 }
 
 // BotFiles holds a bot's on-disk SOUL.md and MEMORY.md contents and paths.
@@ -286,9 +304,10 @@ type AgentUpdateProgress struct {
 
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
-	Kind           string               `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_removed
+	Kind           string               `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_session_removed | space_removed
 	ConversationID string               `json:"conversationId,omitempty"`
 	SpaceID        string               `json:"spaceId,omitempty"`
+	SessionID      string               `json:"sessionId,omitempty"`
 	Events         []Event              `json:"events,omitempty"`
 	Live           *LiveState           `json:"live,omitempty"`
 	Meta           *Meta                `json:"meta,omitempty"`

@@ -251,8 +251,8 @@ func (h *Host) onNotify(method string, params json.RawMessage) {
 			Events []Event `json:"events"`
 		}
 		if json.Unmarshal(params, &p) == nil {
-			if spaceID, botID, ok := parseSpaceSessionKey(p.Key); ok {
-				h.spaceAgentEvents(spaceID, botID, p.Events)
+			if spaceID, sessionID, botID, ok := parseSpaceSessionKey(p.Key); ok {
+				h.spaceAgentEvents(spaceID, sessionID, botID, p.Events)
 			} else {
 				h.agentEvents(p.Key, p.Events)
 			}
@@ -263,8 +263,8 @@ func (h *Host) onNotify(method string, params json.RawMessage) {
 			Error string `json:"error"`
 		}
 		if json.Unmarshal(params, &p) == nil {
-			if spaceID, botID, ok := parseSpaceSessionKey(p.Key); ok {
-				h.spaceSessionClosed(spaceID, botID, p.Error)
+			if spaceID, sessionID, botID, ok := parseSpaceSessionKey(p.Key); ok {
+				h.spaceSessionClosed(spaceID, sessionID, botID, p.Error)
 			} else {
 				h.sessionClosed(p.Key, p.Error)
 			}

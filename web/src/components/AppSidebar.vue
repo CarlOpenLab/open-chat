@@ -11,6 +11,7 @@ import {
   MessageOutlined,
   PushpinFilled,
   PushpinOutlined,
+  SettingOutlined,
 } from "@antdv-next/icons";
 import { Checkbox, Dropdown, Input, Modal, Tooltip, message } from "antdv-next";
 import { Icon, addCollection, type IconifyJSON } from "@iconify/vue";
@@ -20,11 +21,13 @@ import {
   archiveSpace,
   botById,
   deleteSpace,
+  deleteSpaceSession,
   isArchived,
   isDark,
   isMac,
   newConversation,
   newConversationInDir,
+  newSpaceSession,
   openBotChat,
   openBots,
   openSpaceDialog,
@@ -36,11 +39,13 @@ import {
   saveSettings,
   select,
   selectSpace,
+  selectSpaceSession,
   setArchived,
   setNavMode,
   setUserAvatar,
   sortedMetas,
   sortedSpaces,
+  spaceOutcomeOf,
   store,
   type NavMode,
 } from "../store";
@@ -1163,13 +1168,24 @@ const filteredSpaces = computed(() => {
 });
 
 function spaceMenuFor(sp: Space) {
+  const item = (key: string, icon: () => unknown, label: string, danger = false) => ({
+    key,
+    danger,
+    label: h("span", { class: "menu-item" }, [
+      h("span" as never, { class: ["menu-icon", { "menu-icon-danger": danger }] }, [icon() as never]),
+      label,
+    ]),
+  });
+  const archived = Boolean(sp.archived);
   return {
     items: [
-      { key: "settings", label: "成员与 SOUL / MEMORY 设定" },
-      ...(sp.archived ? [] : [{ key: "pin", label: sp.pinned ? "取消置顶" : "置顶" }]),
-      { key: "archive", label: sp.archived ? "取消归档" : "归档" },
+      item("settings", () => h(SettingOutlined), "空间设定"),
+      ...(archived
+        ? []
+        : [item("pin", () => (sp.pinned ? h(PushpinFilled) : h(PushpinOutlined)), sp.pinned ? "取消置顶" : "置顶空间")]),
+      item("archive", () => lucideIcon(archived ? "archive-arrow-up" : "archive-arrow-down", 13), archived ? "取消归档" : "归档空间"),
       { type: "divider" as const },
-      { key: "delete", label: "删除协作空间", danger: true },
+      item("delete", () => h(DeleteOutlined), "删除协作空间", true),
     ],
     onClick: ({ key }: { key: string }) => {
       if (key === "settings") openSpaceDialog(sp.id);
@@ -1195,6 +1211,58 @@ async function confirmDeleteSpaceItem() {
   try {
     await deleteSpace(sp.id);
     message.success("已删除协作空间");
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+// ------------------------------------------------------------ 空间会话列表（仿 Bot 模式展开）
+
+const expandedSpaceIds = ref<Set<string>>(new Set());
+
+function isSpaceExpanded(id: string): boolean {
+  if (spaceSearch.value.trim()) return true;
+  return expandedSpaceIds.value.has(id);
+}
+
+function toggleSpaceRow(id: string) {
+  const next = new Set(expandedSpaceIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expandedSpaceIds.value = next;
+}
+
+async function onSpaceRowClick(sp: Space) {
+  if (!expandedSpaceIds.value.has(sp.id)) toggleSpaceRow(sp.id);
+  await selectSpace(sp.id);
+}
+
+watch(
+  () => store.activeSpaceId,
+  (id) => {
+    if (id && !expandedSpaceIds.value.has(id)) toggleSpaceRow(id);
+  },
+  { immediate: true },
+);
+
+async function onNewSpaceSession(sp: Space) {
+  try {
+    await newSpaceSession(sp.id);
+    await selectSpace(sp.id);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+const spaceSessionToDelete = ref<{ spaceId: string; sessionId: string; name: string } | null>(null);
+
+async function confirmDeleteSpaceSession() {
+  const target = spaceSessionToDelete.value;
+  spaceSessionToDelete.value = null;
+  if (!target) return;
+  try {
+    await deleteSpaceSession(target.spaceId, target.sessionId);
+    message.success("已删除会话");
   } catch (e) {
     message.error(e instanceof Error ? e.message : String(e));
   }
@@ -1225,7 +1293,7 @@ async function confirmDeleteSpaceItem() {
             role="tab"
             :aria-selected="store.navMode === tab.mode"
             :aria-label="tab.label"
-            class="relative inline-grid place-items-center w-[28px] h-[26px] border-0 rounded-[8px] cursor-pointer transition-all duration-150 ease-oc active:scale-[0.94]"
+            class="relative inline-grid place-items-center w-[28px] h-[26px] border-0 p-0 rounded-[8px] cursor-pointer transition-all duration-150 ease-oc active:scale-[0.94]"
             :class="
               store.navMode === tab.mode
                 ? 'bg-active text-ink'
@@ -1248,7 +1316,7 @@ async function confirmDeleteSpaceItem() {
       <Tooltip :title="`收起侧栏 (${isMac ? '⌘' : 'Ctrl'} B)`" :mouse-enter-delay="0.4">
         <button
           type="button"
-          class="inline-grid place-items-center w-[26px] h-[26px] border-0 rounded-[8px] bg-transparent text-ink-3 cursor-pointer transition-all duration-150 ease-oc hover:bg-hover hover:text-ink active:scale-[0.94] no-drag"
+          class="inline-grid place-items-center w-[26px] h-[26px] border-0 p-0 rounded-[8px] bg-transparent text-ink-3 cursor-pointer transition-all duration-150 ease-oc hover:bg-hover hover:text-ink active:scale-[0.94] no-drag"
           aria-label="收起侧栏"
           @click="store.sidebarCollapsed = true"
         >
@@ -1335,7 +1403,7 @@ async function confirmDeleteSpaceItem() {
           <Tooltip :title="showArchived ? `取消归档 (${selectedCount})` : `归档 (${selectedCount})`" :mouse-enter-delay="0.3">
             <button
               type="button"
-              class="inline-grid place-items-center w-[24px] h-[24px] border-0 rounded-[6px] bg-transparent text-ink-2 text-[13px] cursor-pointer transition-colors duration-140 hover:not-disabled:bg-hover hover:not-disabled:text-ink disabled:opacity-35 disabled:cursor-not-allowed"
+              class="inline-grid place-items-center w-[24px] h-[24px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 text-[13px] cursor-pointer transition-colors duration-140 hover:not-disabled:bg-hover hover:not-disabled:text-ink disabled:opacity-35 disabled:cursor-not-allowed"
               :disabled="selectedCount === 0 || batchBusy"
               :aria-label="showArchived ? '取消归档' : '归档'"
               @click="batchArchiveOpen = true"
@@ -1347,7 +1415,7 @@ async function confirmDeleteSpaceItem() {
           <Tooltip :title="`删除 (${selectedCount})`" :mouse-enter-delay="0.3">
             <button
               type="button"
-              class="inline-grid place-items-center w-[24px] h-[24px] border-0 rounded-[6px] bg-transparent text-err text-[13px] cursor-pointer transition-colors duration-140 hover:not-disabled:bg-err-soft disabled:opacity-35 disabled:cursor-not-allowed"
+              class="inline-grid place-items-center w-[24px] h-[24px] border-0 p-0 rounded-[6px] bg-transparent text-err text-[13px] cursor-pointer transition-colors duration-140 hover:not-disabled:bg-err-soft disabled:opacity-35 disabled:cursor-not-allowed"
               :disabled="selectedCount === 0 || batchBusy"
               aria-label="删除"
               @click="batchDeleteOpen = true"
@@ -1429,7 +1497,7 @@ async function confirmDeleteSpaceItem() {
           <Tooltip v-if="bots.length > 0" title="管理全部 Bots" :mouse-enter-delay="0.3">
             <button
               type="button"
-              class="inline-grid place-items-center w-[34px] h-[34px] rounded-[9px] border border-solid border-transparent bg-[color-mix(in_srgb,var(--ink)_4.5%,transparent)] text-ink-2 cursor-pointer flex-none transition-all duration-140 hover:bg-surface hover:border-line hover:text-ink"
+              class="inline-grid place-items-center w-[34px] h-[34px] rounded-[9px] border border-solid border-transparent bg-[color-mix(in_srgb,var(--ink)_4.5%,transparent)] text-ink-2 cursor-pointer flex-none transition-all duration-140 hover:bg-surface hover:border-line hover:text-ink p-0"
               aria-label="管理全部 Bots"
               @click="openBots('list')"
             >
@@ -1480,7 +1548,7 @@ async function confirmDeleteSpaceItem() {
           <Tooltip :title="`删除 (${selectedCount})`" :mouse-enter-delay="0.3">
             <button
               type="button"
-              class="inline-grid place-items-center w-[24px] h-[24px] border-0 rounded-[6px] bg-transparent text-err text-[13px] cursor-pointer hover:not-disabled:bg-err-soft disabled:opacity-35"
+              class="inline-grid place-items-center w-[24px] h-[24px] border-0 p-0 rounded-[6px] bg-transparent text-err text-[13px] cursor-pointer hover:not-disabled:bg-err-soft disabled:opacity-35"
               :disabled="selectedCount === 0 || batchBusy"
               @click="batchDeleteOpen = true"
             >
@@ -1668,87 +1736,137 @@ async function confirmDeleteSpaceItem() {
 
       <div class="flex-1 min-h-0 overflow-y-auto px-2 pb-[10px]">
         <div v-if="filteredSpaces.length > 0" class="flex flex-col gap-1">
-          <div
-            v-for="sp in filteredSpaces"
-            :key="sp.id"
-            role="button"
-            tabindex="0"
-            class="group/sp relative px-2.5 py-2 rounded-[10px] flex flex-col gap-1.5 cursor-pointer select-none transition-all duration-140"
-            :class="
-              store.activeSpaceId === sp.id
-                ? 'bg-active text-ink shadow-card'
-                : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'
-            "
-            @click="selectSpace(sp.id)"
-            @keydown.enter.prevent="selectSpace(sp.id)"
-          >
-            <div class="flex items-center gap-1.5 min-w-0">
-              <div class="flex items-center -space-x-[5px] flex-none">
-                <BotAvatar
-                  v-if="sp.leaderMode === 'agent' || (!sp.leaderMode && Boolean(sp.leaderAgentId))"
-                  :avatar="sp.leaderAvatar"
-                  :name="sp.leaderName || 'Leader'"
-                  :size="18"
-                  class="rounded-full border border-solid border-[var(--bg)]"
-                />
-                <BotAvatar
-                  v-for="bid in sp.memberBotIds.slice(0, 3)"
-                  :key="bid"
-                  :avatar="botById(bid)?.avatar"
-                  :name="botById(bid)?.name || bid"
-                  :size="18"
-                  class="rounded-full border border-solid border-[var(--bg)]"
-                />
+            <div v-for="sp in filteredSpaces" :key="sp.id" class="flex flex-col gap-[1px]">
+            <div
+              role="button"
+              tabindex="0"
+              class="group/sp relative px-2 py-2 rounded-[10px] flex flex-col gap-1.5 cursor-pointer select-none transition-all duration-140"
+              :class="
+                store.activeSpaceId === sp.id
+                  ? 'bg-active text-ink shadow-card'
+                  : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'
+              "
+              @click="onSpaceRowClick(sp)"
+              @keydown.enter.prevent="onSpaceRowClick(sp)"
+            >
+              <div class="flex items-center gap-1.5 min-w-0">
                 <span
-                  v-if="sp.memberBotIds.length > 3"
-                  class="w-[18px] h-[18px] rounded-full border border-solid border-[var(--bg)] bg-active text-ink-2 text-[9px] font-mono inline-grid place-items-center"
+                  class="w-[13px] h-[13px] inline-grid place-items-center text-ink-3 flex-none cursor-pointer hover:text-ink"
+                  title="展开会话列表"
+                  @click.stop="toggleSpaceRow(sp.id)"
                 >
-                  +{{ sp.memberBotIds.length - 3 }}
+                  <Icon
+                    icon="lucide:chevron-down"
+                    :width="11"
+                    :height="11"
+                    class="oc-chevron"
+                    :class="{ 'is-open': isSpaceExpanded(sp.id) }"
+                  />
                 </span>
+                <div class="flex items-center -space-x-[5px] flex-none">
+                  <BotAvatar
+                    v-if="sp.leaderMode === 'agent' || (!sp.leaderMode && Boolean(sp.leaderAgentId))"
+                    :avatar="sp.leaderAvatar"
+                    :name="sp.leaderName || 'Leader'"
+                    :size="18"
+                    class="rounded-full border border-solid border-[var(--bg)]"
+                  />
+                  <BotAvatar
+                    v-for="bid in sp.memberBotIds.slice(0, 3)"
+                    :key="bid"
+                    :avatar="botById(bid)?.avatar"
+                    :name="botById(bid)?.name || bid"
+                    :size="18"
+                    class="rounded-full border border-solid border-[var(--bg)]"
+                  />
+                  <span
+                    v-if="sp.memberBotIds.length > 3"
+                    class="w-[18px] h-[18px] rounded-full border border-solid border-[var(--bg)] bg-active text-ink-2 text-[9px] font-mono inline-grid place-items-center"
+                  >
+                    +{{ sp.memberBotIds.length - 3 }}
+                  </span>
+                </div>
+
+                <span class="flex-1 min-w-0 truncate text-[12.5px] fw-560" :class="store.activeSpaceId === sp.id ? 'text-ink' : ''">
+                  {{ sp.name }}
+                </span>
+
+                <PushpinFilled v-if="sp.pinned" class="text-[10px] text-ink-3 flex-none" />
+
+                <!-- Live Status Pill -->
+                <span v-if="(sp.pending ?? 0) > 0" class="st-pill need">
+                  <i class="st-dot" />待确认
+                </span>
+                <span v-else-if="sp.status === 'running'" class="st-pill run">
+                  <i class="st-spin" />协作中
+                </span>
+                <span v-else-if="spaceOutcomeOf(sp) === 'unseen'" class="st-pill ok">已完成</span>
+
+                <div class="flex-none flex items-center gap-[1px] opacity-0 pointer-events-none group-hover/sp:opacity-100 group-hover/sp:pointer-events-auto transition-opacity duration-140">
+                  <Tooltip title="新建会话" :mouse-enter-delay="0.3">
+                    <button
+                      type="button"
+                      class="w-5 h-5 rounded-[5px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer hover:bg-active hover:text-ink"
+                      aria-label="新建会话"
+                      @click.stop="onNewSpaceSession(sp)"
+                    >
+                      <Icon icon="lucide:plus" :width="13" :height="13" />
+                    </button>
+                  </Tooltip>
+                  <Dropdown :menu="spaceMenuFor(sp)" :trigger="['click']" placement="bottomRight">
+                    <button
+                      type="button"
+                      class="w-5 h-5 rounded-[5px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer hover:bg-active hover:text-ink"
+                      aria-label="空间操作"
+                      @click.stop
+                    >
+                      <Icon icon="lucide:ellipsis" :width="13" :height="13" />
+                    </button>
+                  </Dropdown>
+                </div>
               </div>
+            </div>
 
-              <span class="flex-1 min-w-0 truncate text-[12.5px] fw-560" :class="store.activeSpaceId === sp.id ? 'text-ink' : ''">
-                {{ sp.name }}
-              </span>
-
-              <PushpinFilled v-if="sp.pinned" class="text-[10px] text-ink-3 flex-none" />
-
-              <!-- Live Status Pill -->
-              <span v-if="(sp.pending ?? 0) > 0" class="st-pill need">
-                <i class="st-dot" />待确认
-              </span>
-              <span v-else-if="sp.status === 'running'" class="st-pill run">
-                <i class="st-spin" />协作中
-              </span>
-              <span v-else-if="store.spaceOutcome[sp.id] === 'unseen'" class="st-pill ok">已完成</span>
-
-              <Dropdown :menu="spaceMenuFor(sp)" :trigger="['click']" placement="bottomRight">
-                <button
-                  type="button"
-                  class="w-5 h-5 rounded-[5px] border-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none opacity-0 group-hover/sp:opacity-100 transition-opacity hover:bg-active hover:text-ink"
-                  aria-label="空间操作"
-                  @click.stop
+            <div class="oc-collapse" :class="{ 'is-open': isSpaceExpanded(sp.id) }">
+              <div class="oc-collapse-inner pt-[2px] pb-[2px]">
+                <div
+                  v-for="s in sp.sessions ?? []"
+                  :key="s.id"
+                  role="button"
+                  tabindex="0"
+                  class="group/ss relative w-full border-0 bg-transparent pl-[27px] pr-[8px] py-[6px] rounded-[8px] flex flex-col gap-[1px] text-left cursor-pointer transition-colors duration-140 hover:bg-hover"
+                  :class="store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id ? 'bg-active/70' : ''"
+                  @click.stop="selectSpaceSession(sp.id, s.id)"
                 >
-                  <Icon icon="lucide:ellipsis" :width="13" :height="13" />
-                </button>
-              </Dropdown>
+                  <div class="relative flex items-center gap-1.5 min-w-0">
+                    <span
+                      class="flex-1 min-w-0 truncate text-[12px]"
+                      :class="store.activeSpaceId === sp.id && store.activeSpaceSessionId === s.id ? 'text-ink fw-560' : 'text-ink-2'"
+                    >
+                      {{ s.name }}
+                    </span>
+                    <span
+                      class="font-mono text-[10px] text-ink-3 flex-none transition-opacity duration-120"
+                      :class="{ 'group-hover/ss:opacity-0': (sp.sessions?.length ?? 0) > 1 }"
+                    >
+                      {{ ago(s.updatedAt) }}
+                    </span>
+                    <button
+                      v-if="(sp.sessions?.length ?? 0) > 1"
+                      type="button"
+                      class="absolute right-0 top-1/2 -translate-y-1/2 w-[18px] h-[18px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover/ss:opacity-100 transition-opacity hover:bg-err-soft hover:text-err"
+                      title="删除会话"
+                      @click.stop="spaceSessionToDelete = { spaceId: sp.id, sessionId: s.id, name: s.name }"
+                    >
+                      <Icon icon="lucide:x" :width="11" :height="11" />
+                    </button>
+                  </div>
+                  <span v-if="s.preview" class="text-[10.5px] text-ink-3 truncate">{{ s.preview }}</span>
+                </div>
+              </div>
             </div>
+        </div>
 
-            <div class="flex items-center justify-between gap-2 text-[11px] text-ink-3 min-w-0">
-              <span class="truncate flex-1">
-                {{
-                  sp.preview ||
-                  sp.description ||
-                  `Leader：${
-                    sp.leaderMode === 'agent' || (!sp.leaderMode && Boolean(sp.leaderAgentId))
-                      ? sp.leaderName || 'Leader'
-                      : botById(sp.leadBotId)?.name || '未设置'
-                  }`
-                }}
-              </span>
-              <span class="font-mono text-[10.5px] flex-none">{{ ago(sp.updatedAt) }}</span>
-            </div>
-          </div>
         </div>
 
         <div v-else class="flex flex-col items-center justify-center gap-2 py-12 px-[14px] text-center">
@@ -1833,7 +1951,7 @@ async function confirmDeleteSpaceItem() {
 
         <Tooltip :title="`设置 (${isMac ? '⌘' : 'Ctrl'} ,)`" :mouse-enter-delay="0.35">
           <button
-            class="inline-grid place-items-center w-7 h-7 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-3 cursor-pointer transition-all duration-140 ease-oc hover:bg-hover hover:border-line hover:text-ink active:scale-[0.94]"
+            class="inline-grid place-items-center w-7 h-7 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-3 cursor-pointer transition-all duration-140 ease-oc hover:bg-hover hover:border-line hover:text-ink active:scale-[0.94] p-0"
             aria-label="设置"
             @click="store.settingsOpen = true"
           >
@@ -1855,7 +1973,7 @@ async function confirmDeleteSpaceItem() {
 
         <Tooltip :title="isDark ? '切换到浅色模式' : '切换到深色模式'" :mouse-enter-delay="0.35">
           <button
-            class="inline-grid place-items-center w-7 h-7 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-3 cursor-pointer transition-all duration-140 ease-oc hover:bg-hover hover:border-line hover:text-ink active:scale-[0.94]"
+            class="inline-grid place-items-center w-7 h-7 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-3 cursor-pointer transition-all duration-140 ease-oc hover:bg-hover hover:border-line hover:text-ink active:scale-[0.94] p-0"
             aria-label="切换主题"
             @click="toggleTheme"
           >
@@ -1947,7 +2065,7 @@ async function confirmDeleteSpaceItem() {
               <Tooltip title="复制目录路径" :mouse-enter-delay="0.3">
                 <button
                   type="button"
-                  class="inline-grid place-items-center w-5 h-5 border-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
+                  class="inline-grid place-items-center w-5 h-5 border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
                   aria-label="复制目录路径"
                   @click="copyPath(toDelete.cwd)"
                 >
@@ -2031,6 +2149,22 @@ async function confirmDeleteSpaceItem() {
     >
       <p class="m-0 text-[13px] text-ink-2">
         将删除「{{ spaceToDelete?.name }}」的聊天记录与空间目录（SOUL.md / MEMORY.md / ROSTER.md），各个 Bot 本身不受影响。
+      </p>
+    </Modal>
+
+    <Modal
+      :open="Boolean(spaceSessionToDelete)"
+      title="删除这个会话？"
+      :width="380"
+      centered
+      ok-text="删除"
+      cancel-text="取消"
+      :ok-button-props="{ danger: true }"
+      @ok="confirmDeleteSpaceSession"
+      @cancel="spaceSessionToDelete = null"
+    >
+      <p class="m-0 text-[13px] text-ink-2">
+        将删除会话「{{ spaceSessionToDelete?.name }}」及其全部聊天记录，空间成员与共享记忆（MEMORY.md）不受影响。
       </p>
     </Modal>
 

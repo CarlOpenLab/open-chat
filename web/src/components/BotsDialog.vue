@@ -547,7 +547,7 @@ async function revealBotDir() {
               <button
                 v-if="!openedAsCreate && bots.length > 0"
                 type="button"
-                class="inline-grid place-items-center w-7 h-7 -ml-1 border-0 rounded-[7px] bg-transparent text-ink-2 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
+                class="inline-grid place-items-center w-7 h-7 -ml-1 border-0 p-0 rounded-[7px] bg-transparent text-ink-2 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
                 aria-label="返回 Bot 列表"
                 @click="cancelCreate"
               >
@@ -596,7 +596,7 @@ async function revealBotDir() {
               <Tooltip title="删除 Bot">
                 <button
                   type="button"
-                  class="inline-grid place-items-center w-7 h-7 border-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
+                  class="inline-grid place-items-center w-7 h-7 border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
                   aria-label="删除 Bot"
                   @click="deleteTarget = draft"
                 >
@@ -606,7 +606,7 @@ async function revealBotDir() {
             </template>
             <button
               type="button"
-              class="inline-grid place-items-center w-7 h-7 border-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
+              class="inline-grid place-items-center w-7 h-7 border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors hover:bg-hover hover:text-ink"
               aria-label="关闭"
               @click="emit('update:open', false)"
             >

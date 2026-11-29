@@ -985,7 +985,7 @@ defineExpose({ addFiles });
             <span class="flex-1 min-w-0 text-[12px] text-ink truncate" :title="queuePreview(item.blocks)">{{ queuePreview(item.blocks) }}</span>
             <div class="inline-flex items-center gap-[2px] flex-none">
               <Tooltip title="立即打断当前输出并发送" :mouse-enter-delay="0.25">
-                <button type="button" class="w-[22px] h-[22px] border-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="立即发送" @click.stop="emit('steer-queued', item.id)">
+                <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-2 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-ink-solid hover:text-ink-inv [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="立即发送" @click.stop="emit('steer-queued', item.id)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="9 10 4 15 9 20" />
                     <path d="M20 4v7a4 4 0 0 1-4 4H4" />
@@ -993,14 +993,14 @@ defineExpose({ addFiles });
                 </button>
               </Tooltip>
               <Tooltip title="放回输入框编辑" :mouse-enter-delay="0.25">
-                <button type="button" class="w-[22px] h-[22px] border-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-active hover:text-ink [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="编辑" @click.stop="emit('edit-queued', item.id)">
+                <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-active hover:text-ink [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="编辑" @click.stop="emit('edit-queued', item.id)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
                   </svg>
                 </button>
               </Tooltip>
               <Tooltip title="移出队列" :mouse-enter-delay="0.25">
-                <button type="button" class="w-[22px] h-[22px] border-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-err-soft hover:text-err [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="删除" @click.stop="emit('remove-queued', item.id)">
+                <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors duration-140 hover:bg-err-soft hover:text-err [&>svg]:w-[12.5px] [&>svg]:h-[12.5px]" aria-label="删除" @click.stop="emit('remove-queued', item.id)">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M18 6 6 18" />
                     <path d="m6 6 12 12" />
@@ -1033,7 +1033,7 @@ defineExpose({ addFiles });
               {{ tab.label }}
             </button>
           </div>
-          <button type="button" class="w-[22px] h-[22px] border-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink" aria-label="收起" @mousedown.prevent="slashDismissed = true">
+          <button type="button" class="w-[22px] h-[22px] border-0 p-0 rounded-[6px] bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink" aria-label="收起" @mousedown.prevent="slashDismissed = true">
             <svg viewBox="0 0 24 24" class="w-[13px] h-[13px]" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M18 6 6 18" />
               <path d="m6 6 12 12" />
@@ -1178,7 +1178,7 @@ defineExpose({ addFiles });
               <Tooltip title="添加图片或文件（支持拖拽 / 粘贴）" :mouse-enter-delay="0.3">
                 <button
                   type="button"
-                  class="inline-grid place-items-center w-7 h-7 border border-solid border-transparent rounded-[8px] bg-transparent text-ink-2 cursor-pointer transition-colors duration-140 hover:bg-hover hover:border-line hover:text-ink"
+                  class="inline-grid place-items-center w-7 h-7 border border-solid border-transparent rounded-[8px] bg-transparent text-ink-2 cursor-pointer transition-colors duration-140 hover:bg-hover hover:border-line hover:text-ink p-0"
                   @click="inputFiles?.click()"
                   aria-label="添加附件"
                 >
@@ -1195,7 +1195,7 @@ defineExpose({ addFiles });
                 <Dropdown :menu="effortMenu" :trigger="['click']" placement="topRight">
                   <Tooltip :title="`思考强度：${currentEffortLabel}`" :mouse-enter-delay="0.3">
                     <button
-                      class="inline-grid place-items-center w-7 h-7 border border-solid rounded-[8px] cursor-pointer transition-colors duration-140"
+                      class="inline-grid place-items-center w-7 h-7 border border-solid rounded-[8px] cursor-pointer transition-colors duration-140 p-0"
                       :class="THINK_TIER_CLASSES[currentEffortTier]"
                       aria-label="思考强度"
                     >
@@ -1235,7 +1235,7 @@ defineExpose({ addFiles });
                     :mouse-enter-delay="0.3"
                   >
                     <button
-                      class="w-[30px] h-[30px] rounded-full border border-solid border-line-strong bg-surface-2 text-ink inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-oc hover:bg-ink-solid hover:border-ink-solid hover:text-ink-inv hover:scale-[1.04] active:scale-[0.96]"
+                      class="w-[30px] h-[30px] rounded-full border border-solid border-line-strong bg-surface-2 text-ink inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-oc hover:bg-ink-solid hover:border-ink-solid hover:text-ink-inv hover:scale-[1.04] active:scale-[0.96] p-0"
                       @click="() => submit()"
                       aria-label="加入队列"
                     >
@@ -1248,7 +1248,7 @@ defineExpose({ addFiles });
                   </Tooltip>
                   <Tooltip title="停止生成" :mouse-enter-delay="0.3">
                     <button
-                      class="w-[30px] h-[30px] rounded-full border-0 bg-ink-solid text-ink-inv inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-oc hover:scale-[1.04] active:scale-[0.96]"
+                      class="w-[30px] h-[30px] rounded-full border-0 p-0 bg-ink-solid text-ink-inv inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-oc hover:scale-[1.04] active:scale-[0.96]"
                       @click="emit('stop')"
                       aria-label="停止"
                     >
@@ -1258,7 +1258,7 @@ defineExpose({ addFiles });
                 </template>
                 <Tooltip v-else :title="`发送 (${sendKey === 'enter' ? 'Enter' : 'Shift+Enter'})`" :mouse-enter-delay="0.3">
                   <button
-                    class="w-[30px] h-[30px] rounded-full border-0 bg-ink-solid text-ink-inv inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-oc hover:not-disabled:scale-[1.04] active:not-disabled:scale-[0.96] disabled:bg-hover disabled:text-ink-3 disabled:cursor-not-allowed disabled:opacity-65"
+                    class="w-[30px] h-[30px] rounded-full border-0 p-0 bg-ink-solid text-ink-inv inline-grid place-items-center cursor-pointer flex-none transition-all duration-140 ease-oc hover:not-disabled:scale-[1.04] active:not-disabled:scale-[0.96] disabled:bg-hover disabled:text-ink-3 disabled:cursor-not-allowed disabled:opacity-65"
                     :disabled="!canSend"
                     @click="() => submit()"
                     aria-label="发送"
@@ -1334,7 +1334,7 @@ defineExpose({ addFiles });
           <Tooltip v-if="cwd && !cwdLocked" title="不使用工作目录" :mouse-enter-delay="0.35">
             <button
               type="button"
-              class="inline-grid place-items-center w-[18px] h-[18px] -ml-[2px] border-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none opacity-0 transition-all duration-120 group-hover/cwd:opacity-75 hover:!opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
+              class="inline-grid place-items-center w-[18px] h-[18px] -ml-[2px] border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none opacity-0 transition-all duration-120 group-hover/cwd:opacity-75 hover:!opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100"
               aria-label="不使用工作目录"
               @click="emit('update:cwd', '')"
             >
@@ -1369,7 +1369,7 @@ defineExpose({ addFiles });
                 <Tooltip title="复制当前提交哈希" :mouse-enter-delay="0.3">
                   <button
                     type="button"
-                    class="inline-grid place-items-center w-5 h-5 border-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
+                    class="inline-grid place-items-center w-5 h-5 border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
                     aria-label="复制当前提交哈希"
                     @click="copyBranchName(currentBranch)"
                   >
@@ -1410,7 +1410,7 @@ defineExpose({ addFiles });
                   <Tooltip v-if="b !== currentBranch" title="删除分支" :mouse-enter-delay="0.35">
                     <button
                       type="button"
-                      class="inline-grid place-items-center w-6 h-6 mr-0.5 border-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer flex-none opacity-0 transition-all duration-120 group-hover/br:opacity-75 hover:!opacity-100 hover:bg-err-soft hover:text-err focus-visible:opacity-100"
+                      class="inline-grid place-items-center w-6 h-6 mr-0.5 border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer flex-none opacity-0 transition-all duration-120 group-hover/br:opacity-75 hover:!opacity-100 hover:bg-err-soft hover:text-err focus-visible:opacity-100"
                       aria-label="删除分支"
                       @click.stop="confirmDeleteBranch(b)"
                     >
@@ -1521,7 +1521,7 @@ defineExpose({ addFiles });
             <Tooltip title="复制分支名" :mouse-enter-delay="0.3">
               <button
                 type="button"
-                class="inline-grid place-items-center w-6 h-6 border-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
+                class="inline-grid place-items-center w-6 h-6 border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
                 aria-label="复制分支名"
                 @click="copyBranchName(deletingBranch)"
               >

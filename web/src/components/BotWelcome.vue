@@ -68,7 +68,7 @@ async function chatWith(botId: string) {
             <Tooltip title="配置 Bot">
               <button
                 type="button"
-                class="w-7 h-7 rounded-[7px] border-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-hover hover:text-ink"
+                class="w-7 h-7 rounded-[7px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-hover hover:text-ink"
                 @click.stop="openBots('list', b.id)"
               >
                 <Icon icon="lucide:sliders-horizontal" :width="13" :height="13" />

@@ -26,6 +26,7 @@ import type {
 } from "./types";
 
 export type NavMode = "chat" | "bot" | "space";
+export type WorkspaceTab = "files" | "terminal" | "bots";
 
 export interface QueuedMessage {
   id: string;
@@ -75,6 +76,8 @@ export const store = reactive({
   spaceDrafts: {} as Record<string, string>,
   spaceLoading: {} as Record<string, boolean>,
   spaceOutcome: {} as Record<string, "done" | "unseen" | "error">,
+  /** Session of the currently open space (transcripts/members/drafts are keyed by session id). */
+  activeSpaceSessionId: null as string | null,
   spaceDialogOpen: false,
   spaceDialogEditId: null as string | null,
   /** Working directory currently shown in the UI; "" means no workspace attached. */
@@ -86,7 +89,11 @@ export const store = reactive({
   loading: {} as Record<string, boolean>,
   sidebarCollapsed: localStorage.getItem("oc.sidebar") === "0",
   workspaceOpen: localStorage.getItem("oc.workspaceOpen") === "1",
-  workspaceTab: (localStorage.getItem("oc.workspaceTab") === "terminal" ? "terminal" : "files") as "files" | "terminal",
+  workspaceTab: ((): WorkspaceTab => {
+    const v = localStorage.getItem("oc.workspaceTab");
+    if (v === "terminal" || v === "bots") return v;
+    return "files";
+  })(),
   workspaceWidth: Math.min(820, Math.max(340, Number(localStorage.getItem("oc.workspaceWidth")) || 480)),
   /** Pending file to open and highlight in the WorkspacePanel file tree. */
   workspaceReveal: null as { path: string[]; seq: number } | null,
@@ -149,6 +156,15 @@ export async function setArchived(id: string, archived: boolean) {
 watch(
   () => store.navMode,
   (v) => localStorage.setItem("oc.navMode", v),
+);
+watch(
+  () => store.navMode,
+  (mode) => {
+    // 空间模式下右侧面板默认展示 Bot 列表；离开空间模式回到文件视图。
+    if (mode === "space") store.workspaceTab = "bots";
+    else if (store.workspaceTab === "bots") store.workspaceTab = "files";
+  },
+  { immediate: true },
 );
 watch(
   () => store.sidebarCollapsed,
@@ -323,11 +339,51 @@ watch(
 export const activeMeta = computed(() => (store.activeId ? store.metas[store.activeId] ?? null : null));
 export const activeSpace = computed(() => (store.activeSpaceId ? store.spaces[store.activeSpaceId] ?? null : null));
 export const activeSpaceTranscript = computed(() =>
-  store.activeSpaceId ? store.spaceTranscripts[store.activeSpaceId] ?? null : null,
+  store.activeSpaceSessionId ? store.spaceTranscripts[store.activeSpaceSessionId] ?? null : null,
 );
 export const activeSpaceMembers = computed(() =>
-  store.activeSpaceId ? store.spaceMembers[store.activeSpaceId] ?? [] : [],
+  store.activeSpaceSessionId ? store.spaceMembers[store.activeSpaceSessionId] ?? [] : [],
 );
+export const activeSpaceSession = computed(() => {
+  const sp = activeSpace.value;
+  if (!sp || !store.activeSpaceSessionId) return null;
+  return sp.sessions?.find((s) => s.id === store.activeSpaceSessionId) ?? null;
+});
+export const LEADER_BOT_ID = "__leader__";
+
+// Live member rows for the active space; falls back to a static roster derived
+// from space settings when no live push has arrived yet (e.g. right after open).
+export const activeSpaceMembersLive = computed<SpaceMemberLive[]>(() => {
+  const sp = activeSpace.value;
+  if (!sp) return [];
+  if (activeSpaceMembers.value.length > 0) return activeSpaceMembers.value;
+  const dedicated = sp.leaderMode === "agent" || (!sp.leaderMode && Boolean(sp.leaderAgentId));
+  const out: SpaceMemberLive[] = [];
+  if (dedicated && sp.leaderAgentId) {
+    const a = store.agents.find((x) => x.id === sp.leaderAgentId);
+    out.push({
+      botId: LEADER_BOT_ID,
+      botName: sp.leaderName || "Leader",
+      agentId: sp.leaderAgentId,
+      agentName: a?.name || sp.leaderAgentId,
+      isLead: true,
+      status: "idle" as const,
+    });
+  }
+  for (const id of sp.memberBotIds ?? []) {
+    const b = botById(id);
+    const agent = store.agents.find((x) => x.id === b?.agentId);
+    out.push({
+      botId: id,
+      botName: b?.name || id,
+      agentId: b?.agentId || "",
+      agentName: agent?.name || b?.agentId || "",
+      isLead: !dedicated && id === sp.leadBotId,
+      status: "idle" as const,
+    });
+  }
+  return out;
+});
 export const activeWorkspaceCwd = computed(() => {
   if (store.navMode === "space") {
     const sp = activeSpace.value;
@@ -459,16 +515,20 @@ function onPush(p: Push) {
       for (const fn of termExitListeners) fn(p.termExit.id, p.termExit.exitCode);
       return;
     case "space_events": {
-      const tr = store.spaceTranscripts[p.spaceId];
+      const sid = p.sessionId ?? "";
+      const tr = sid ? store.spaceTranscripts[sid] : undefined;
       if (tr) applySpace(tr, p.events);
       for (const ev of p.events) {
         if (ev.type === "bot_run_end") {
           const reason = String(ev.stopReason ?? "");
           if (reason === "error" || Boolean(ev.error)) {
-            store.spaceOutcome[p.spaceId] = "error";
+            store.spaceOutcome[sid] = "error";
           } else if (reason === "end_turn") {
-            const viewing = store.navMode === "space" && store.activeSpaceId === p.spaceId;
-            store.spaceOutcome[p.spaceId] = viewing ? "done" : "unseen";
+            const viewing =
+              store.navMode === "space" &&
+              store.activeSpaceId === p.spaceId &&
+              store.activeSpaceSessionId === sid;
+            store.spaceOutcome[sid] = viewing ? "done" : "unseen";
           }
         }
       }
@@ -476,24 +536,41 @@ function onPush(p: Push) {
     }
     case "space_meta":
       store.spaces[p.spaceId] = p.space;
-      if (p.space.status === "running") {
-        delete store.spaceOutcome[p.spaceId];
+      if (p.space.status === "running" && p.space.activeSessionId) {
+        delete store.spaceOutcome[p.space.activeSessionId];
       }
       return;
     case "space_live":
-      store.spaceMembers[p.spaceId] = p.spaceMembers ?? [];
+      if (p.sessionId) store.spaceMembers[p.sessionId] = p.spaceMembers ?? [];
       return;
-    case "space_removed":
+    case "space_session_removed": {
+      const sid = p.sessionId;
+      delete store.spaceTranscripts[sid];
+      delete store.spaceMembers[sid];
+      delete store.spaceDrafts[sid];
+      delete store.spaceOutcome[sid];
+      if (store.activeSpaceSessionId === sid) {
+        const next = store.spaces[p.spaceId]?.activeSessionId ?? "";
+        store.activeSpaceSessionId = next || null;
+        if (next) void loadSpace(p.spaceId, next);
+      }
+      return;
+    }
+    case "space_removed": {
+      for (const s of store.spaces[p.spaceId]?.sessions ?? []) {
+        delete store.spaceTranscripts[s.id];
+        delete store.spaceMembers[s.id];
+        delete store.spaceDrafts[s.id];
+        delete store.spaceOutcome[s.id];
+      }
       delete store.spaces[p.spaceId];
-      delete store.spaceTranscripts[p.spaceId];
-      delete store.spaceMembers[p.spaceId];
-      delete store.spaceDrafts[p.spaceId];
-      delete store.spaceOutcome[p.spaceId];
       if (store.activeSpaceId === p.spaceId) {
         store.activeSpaceId = null;
+        store.activeSpaceSessionId = null;
         localStorage.removeItem("oc.activeSpace");
       }
       return;
+    }
   }
 }
 
@@ -977,8 +1054,8 @@ export async function openBotChat(botId: string) {
 export function setNavMode(mode: NavMode) {
   store.navMode = mode;
   if (mode === "space") {
-    if (store.activeSpaceId && store.spaceOutcome[store.activeSpaceId] === "unseen") {
-      store.spaceOutcome[store.activeSpaceId] = "done";
+    if (store.activeSpaceSessionId && store.spaceOutcome[store.activeSpaceSessionId] === "unseen") {
+      store.spaceOutcome[store.activeSpaceSessionId] = "done";
     }
     if (!store.activeSpaceId) {
       const first = sortedSpaces.value.find((s) => !s.archived);
@@ -1014,19 +1091,30 @@ export function openSpaceDialog(editId: string | null = null) {
   store.spaceDialogOpen = true;
 }
 
-async function loadSpace(id: string) {
-  if (store.spaceLoading[id]) return;
-  store.spaceLoading[id] = true;
-  try {
-    const detail = await api.openSpace(id);
-    const tr = emptySpaceTranscript();
-    applySpace(tr, detail.events ?? []);
-    store.spaceTranscripts[id] = tr;
-    store.spaceMembers[id] = detail.members ?? [];
-    store.spaces[id] = detail.space;
-  } finally {
-    store.spaceLoading[id] = false;
-  }
+// Loads are serialized per space: dropping a concurrent load used to swallow
+// session switches (e.g. 新建会话 landing on the previous session's transcript).
+const spaceLoadChains: Record<string, Promise<void>> = {};
+
+async function loadSpace(id: string, sessionId?: string) {
+  const run = (spaceLoadChains[id] ?? Promise.resolve())
+    .catch(() => {})
+    .then(async () => {
+      store.spaceLoading[id] = true;
+      try {
+        const detail = await api.openSpace(id, sessionId ?? "");
+        const sid = detail.session.id;
+        const tr = emptySpaceTranscript();
+        applySpace(tr, detail.events ?? []);
+        store.spaceTranscripts[sid] = tr;
+        store.spaceMembers[sid] = detail.members ?? [];
+        store.spaces[id] = detail.space;
+        store.activeSpaceSessionId = sid;
+      } finally {
+        store.spaceLoading[id] = false;
+      }
+    });
+  spaceLoadChains[id] = run;
+  return run;
 }
 
 export async function selectSpace(id: string | null, switchMode = true) {
@@ -1034,19 +1122,70 @@ export async function selectSpace(id: string | null, switchMode = true) {
   store.activeSpaceId = id;
   if (id) {
     localStorage.setItem("oc.activeSpace", id);
-    if (store.spaceOutcome[id] === "unseen") store.spaceOutcome[id] = "done";
+    const sid = store.spaces[id]?.activeSessionId ?? "";
+    if (sid && store.spaceOutcome[sid] === "unseen") store.spaceOutcome[sid] = "done";
   } else {
     localStorage.removeItem("oc.activeSpace");
+    store.activeSpaceSessionId = null;
   }
-  if (id && !store.spaceTranscripts[id]) await loadSpace(id);
+  if (id) {
+    await loadSpace(id);
+  }
+}
+
+export async function selectSpaceSession(spaceId: string, sessionId: string) {
+  if (store.activeSpaceId !== spaceId) {
+    await selectSpace(spaceId, true);
+  }
+  if (store.spaceOutcome[sessionId] === "unseen") store.spaceOutcome[sessionId] = "done";
+  await loadSpace(spaceId, sessionId);
+}
+
+// Aggregated badge for the sidebar row: worst outcome across the space's sessions.
+export function spaceOutcomeOf(sp: Space): "done" | "unseen" | "error" | undefined {
+  let unseen = false;
+  for (const s of sp.sessions ?? []) {
+    const o = store.spaceOutcome[s.id];
+    if (o === "error") return "error";
+    if (o === "unseen") unseen = true;
+  }
+  return unseen ? "unseen" : undefined;
+}
+
+export async function newSpaceSession(spaceId: string, name?: string) {
+  const sess = await api.newSpaceSession(spaceId, name);
+  await loadSpace(spaceId, sess.id);
+  return sess;
+}
+
+export async function renameSpaceSession(spaceId: string, sessionId: string, name: string) {
+  await api.renameSpaceSession(spaceId, sessionId, name);
+  await loadSpace(spaceId, sessionId);
+}
+
+export async function deleteSpaceSession(spaceId: string, sessionId: string) {
+  await api.deleteSpaceSession(spaceId, sessionId);
+  const sp = store.spaces[spaceId];
+  if (sp) {
+    sp.sessions = (sp.sessions ?? []).filter((s) => s.id !== sessionId);
+    if (sp.activeSessionId === sessionId) sp.activeSessionId = sp.sessions[0]?.id ?? "";
+  }
+  delete store.spaceTranscripts[sessionId];
+  delete store.spaceMembers[sessionId];
+  delete store.spaceDrafts[sessionId];
+  delete store.spaceOutcome[sessionId];
+  if (store.activeSpaceSessionId === sessionId) {
+    const next = sp?.activeSessionId ?? "";
+    store.activeSpaceSessionId = next || null;
+    if (next) await loadSpace(spaceId, next);
+  }
 }
 
 export async function createSpace(input: SpaceInput) {
   const sp = await api.createSpace(input);
   store.spaces[sp.id] = sp;
-  store.spaceTranscripts[sp.id] = emptySpaceTranscript();
   await selectSpace(sp.id, true);
-  await loadSpace(sp.id);
+  await loadSpace(sp.id, sp.activeSessionId);
   return sp;
 }
 
@@ -1058,24 +1197,30 @@ export async function updateSpace(id: string, input: SpaceInput) {
 
 export async function deleteSpace(id: string) {
   await api.deleteSpace(id);
+  for (const s of store.spaces[id]?.sessions ?? []) {
+    delete store.spaceTranscripts[s.id];
+    delete store.spaceMembers[s.id];
+    delete store.spaceDrafts[s.id];
+    delete store.spaceOutcome[s.id];
+  }
   delete store.spaces[id];
-  delete store.spaceTranscripts[id];
-  delete store.spaceMembers[id];
   if (store.activeSpaceId === id) {
+    store.activeSpaceSessionId = null;
     await selectSpace(null, false);
   }
 }
 
-export async function sendSpace(id: string, blocks: Block[]) {
-  store.spaceDrafts[id] = "";
-  await api.sendSpace(id, blocks);
+export async function sendSpace(spaceId: string, sessionId: string, blocks: Block[]) {
+  store.spaceDrafts[sessionId] = "";
+  await api.sendSpace(spaceId, sessionId, blocks);
 }
 
-export const cancelSpace = (id: string) => api.cancelSpace(id);
-export const cancelSpaceBot = (id: string, botId: string) => api.cancelSpaceBot(id, botId);
-export const respondSpace = (id: string, botId: string, requestId: string, optionId: string) =>
-  api.respondSpace(id, botId, requestId, optionId);
-export const summarizeSpaceMemory = (id: string) => api.summarizeSpaceMemory(id);
+export const cancelSpaceSession = (spaceId: string, sessionId: string) =>
+  api.cancelSpaceSession(spaceId, sessionId);
+export const cancelSpaceBot = (spaceId: string, sessionId: string, botId: string) =>
+  api.cancelSpaceBot(spaceId, sessionId, botId);
+export const respondSpace = (spaceId: string, sessionId: string, botId: string, requestId: string, optionId: string) =>
+  api.respondSpace(spaceId, sessionId, botId, requestId, optionId);
 
 export async function pinSpace(id: string, pinned: boolean) {
   store.spaces[id] = await api.pinSpace(id, pinned);

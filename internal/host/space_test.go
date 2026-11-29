@@ -1,8 +1,10 @@
 package host
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
+	"context"
 	"testing"
 )
 
@@ -99,7 +101,7 @@ func TestSpaceFilesInitAndRosterAutoSync(t *testing.T) {
 	}
 
 	// Notice event should have been appended to transcript
-	detail, err := api.OpenSpace(sp.ID)
+	detail, err := api.OpenSpace(sp.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,13 +174,16 @@ func TestParseAndStripSpaceDispatches(t *testing.T) {
 		{ID: "bot-qa", Name: "测试"},
 	}
 
-	reply := "我来拆分一下任务，分别交给前端和测试处理。\n\n<dispatch>\n```json\n[\n  {\"to\": \"bot-fe\", \"task\": \"实现导航切换\"},\n  {\"to\": \"测试\", \"task\": \"补充回归测试\"},\n  {\"to\": \"bot-lead\", \"task\": \"不应该派给自己\"}\n]\n```\n</dispatch>"
-	dispatches := parseSpaceDispatches(reply, sp, bots)
+	reply := "我来拆分一下任务，分别交给前端和测试处理。\n\n<dispatch>\n```json\n[\n  {\"to\": \"bot-fe\", \"task\": \"实现导航切换\"},\n  {\"to\": \"测试\", \"task\": \"补充回归测试\"},\n  {\"to\": \"bot-lead\", \"task\": \"不应该派给自己\"},\n  {\"to\": \"不存在的成员\", \"task\": \"目标无效应被记录\"}\n]\n```\n</dispatch>"
+	dispatches, diag := parseSpaceDispatches(reply, sp, bots)
 	if len(dispatches) != 2 {
 		t.Fatalf("expected 2 valid dispatches, got %+v", dispatches)
 	}
 	if dispatches[0].To != "bot-fe" || dispatches[1].To != "bot-qa" {
 		t.Fatalf("unexpected dispatch targets: %+v", dispatches)
+	}
+	if diag.blocks != 1 || len(diag.invalidTargets) != 1 || diag.invalidTargets[0] != "不存在的成员" {
+		t.Fatalf("unexpected dispatch diag: %+v", diag)
 	}
 	cleaned := stripSpaceDispatchBlocks(reply)
 	if strings.Contains(cleaned, "<dispatch>") || !strings.Contains(cleaned, "我来拆分一下任务") {
@@ -203,12 +208,15 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 		Memory:     "# 个人 MEMORY",
 		MemoryPath: "/tmp/bots/bot-lead/MEMORY.md",
 	}
-	h1 := computeSpacePromptHashes(sf, bf)
+	h1 := computeSpacePromptHashes(sp, sf, bf, true, false)
 
 	// 1. Fresh session gets full <space-context>
 	p1 := buildSpaceMemberPrompt(sp, lead, sf, bf, SpaceMemberState{}, h1, true, "", "lead", "开始规划")
 	if !strings.Contains(p1, "<space-context>") || !strings.Contains(p1, "# 群规 v1") || !strings.Contains(p1, "<dispatch>") {
 		t.Fatalf("fresh prompt missing full context:\n%s", p1)
+	}
+	if !strings.Contains(p1, "不确定就问") {
+		t.Fatalf("fresh leader prompt missing ask-don't-do rule:\n%s", p1)
 	}
 
 	// 2. Resumed session with unchanged hashes gets NO context re-injection
@@ -218,6 +226,7 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 		MemoryHash:   h1.memoryHash,
 		RosterHash:   h1.rosterHash,
 		BotFilesHash: h1.botFilesHash,
+		RulesHash:    h1.rulesHash,
 	}
 	p2 := buildSpaceMemberPrompt(sp, lead, sf, bf, ms, h1, false, "[用户]: 补充需求", "lead", "下一步怎么做")
 	if strings.Contains(p2, "<space-context>") || strings.Contains(p2, "<space-context-update>") {
@@ -230,13 +239,22 @@ func TestLazyHashContextSyncInSpacePrompt(t *testing.T) {
 	// 3. Resumed session after ROSTER.md changed injects ONLY ROSTER.md
 	sf2 := sf
 	sf2.Roster = "# 花名册 v2（新加入测试）"
-	h2 := computeSpacePromptHashes(sf2, bf)
+	h2 := computeSpacePromptHashes(sp, sf2, bf, true, false)
 	p3 := buildSpaceMemberPrompt(sp, lead, sf2, bf, ms, h2, false, "", "lead", "安排测试")
 	if !strings.Contains(p3, "<space-context-update>") || !strings.Contains(p3, "新加入测试") {
 		t.Fatalf("changed roster should be lazily injected:\n%s", p3)
 	}
 	if strings.Contains(p3, "# 群规 v1") || strings.Contains(p3, "# 记忆 v1") {
 		t.Fatalf("unchanged SOUL/MEMORY should not be injected:\n%s", p3)
+	}
+
+	// 4. Resumed session whose stored RulesHash is stale (e.g. sessions created
+	// before the rules existed) re-receives the rules via lazy sync
+	msStale := ms
+	msStale.RulesHash = ""
+	p4 := buildSpaceMemberPrompt(sp, lead, sf, bf, msStale, h1, false, "", "lead", "安排测试")
+	if !strings.Contains(p4, "协作与记忆规则已更新") || !strings.Contains(p4, "不确定就问") {
+		t.Fatalf("stale rules hash should re-inject rules:\n%s", p4)
 	}
 }
 
@@ -287,11 +305,106 @@ func TestSpaceDedicatedLeaderAgentMode(t *testing.T) {
 		t.Fatalf("ROSTER.md missing dedicated leader info:\n%s", files.Roster)
 	}
 
-	detail, err := api.OpenSpace(sp.ID)
+	detail, err := api.OpenSpace(sp.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(detail.Members) != 3 || detail.Members[0].BotID != spaceLeaderBotID || !detail.Members[0].IsLead || detail.Members[0].AgentID != "claude-code" {
 		t.Fatalf("expected dedicated leader as first live member, got: %+v", detail.Members)
+	}
+}
+
+func TestSpaceSessionMigrationAndIsolation(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+
+	// Create a space, then simulate a legacy single-transcript space by
+	// rewriting the store entry and dropping an old transcript.json on disk.
+	sp, err := api.CreateSpace(SpaceInput{
+		Name:         "迁移空间",
+		LeaderMode:   "bot",
+		LeadBotID:    "bot-lead",
+		MemberBotIDs: []string{"bot-lead", "bot-fe"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.spaces.remove(sp.ID)
+
+	legacySpace := sp
+	legacySpace.Dir = ""
+	legacySpace.Sessions = nil
+	legacySpace.ActiveSessionID = ""
+	b, _ := json.Marshal([]*Space{&legacySpace})
+	// Rebuild a realistic legacy layout: spaces_index.json + transcript.json.
+	// (remove() wiped the space directory, so recreate it first.)
+	if err := os.MkdirAll(sp.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	indexPath := h.spaces.dir + "/spaces_index.json"
+	if err := os.WriteFile(indexPath, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacyTranscript := `[{"type":"user_message","id":"m1","blocks":[{"type":"text","text":"历史消息"}],"seq":1}]`
+	if err := os.WriteFile(h.spaces.legacyTranscriptPath(sp.ID), []byte(legacyTranscript), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an app restart so the legacy index/transcript are reloaded.
+	spSt2, err := openSpaceStore(h.opts.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.spaces = spSt2
+
+	detail, err := api.OpenSpace(sp.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Sessions) != 1 {
+		t.Fatalf("expected 1 migrated session, got %+v", detail.Sessions)
+	}
+	if len(detail.Events) != 1 || detail.Events[0]["id"] != "m1" {
+		t.Fatalf("legacy transcript not migrated: %+v", detail.Events)
+	}
+	migrated := detail.Session.ID
+	if detail.Space.ActiveSessionID != migrated {
+		t.Fatalf("active session id not set: %q vs %q", detail.Space.ActiveSessionID, migrated)
+	}
+	if _, err := os.Stat(h.spaces.legacyTranscriptPath(sp.ID)); !os.IsNotExist(err) {
+		t.Fatalf("legacy transcript should have been renamed away")
+	}
+
+	// A second session starts empty and stays isolated from the first.
+	sess2, err := api.NewSpaceSession(sp.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := api.OpenSpace(sp.ID, sess2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d2.Events) != 0 {
+		t.Fatalf("new session should be empty, got %+v", d2.Events)
+	}
+	if err := api.SendSpace(context.Background(), sp.ID, sess2.ID, []Block{{"type": "text", "text": "第二轮任务"}}); err != nil {
+		t.Fatal(err)
+	}
+	d2b, _ := api.OpenSpace(sp.ID, sess2.ID)
+	if len(d2b.Events) == 0 {
+		t.Fatal("message not appended to session 2")
+	}
+	d1b, _ := api.OpenSpace(sp.ID, migrated)
+	if len(d1b.Events) != 1 {
+		t.Fatalf("session 1 transcript polluted: %+v", d1b.Events)
+	}
+	if d2b.Session.Name != "第二轮任务" {
+		t.Fatalf("session not auto-named from first message: %q", d2b.Session.Name)
+	}
+
+	// The last remaining session cannot be deleted.
+	if err := api.DeleteSpaceSession(sp.ID, migrated); err != nil {
+		t.Fatalf("deleting one of two sessions should work: %v", err)
+	}
+	if err := api.DeleteSpaceSession(sp.ID, sess2.ID); err == nil {
+		t.Fatal("deleting the last remaining session should be rejected")
 	}
 }

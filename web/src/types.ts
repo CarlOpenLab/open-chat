@@ -51,9 +51,19 @@ export interface Space {
   pinned?: boolean;
   archived?: boolean;
   preview?: string;
+  activeSessionId?: string;
   status: Status;
   runningBotIds?: string[];
   pending?: number;
+  sessions?: SpaceSession[];
+}
+
+export interface SpaceSession {
+  id: string;
+  name: string;
+  preview?: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface SpaceInput {
@@ -91,6 +101,7 @@ export interface SpaceMemberLive {
   status: Status;
   error?: string;
   pending?: number;
+  queued?: number;
   activeRunId?: string;
 }
 
@@ -155,6 +166,8 @@ export type SpaceEvent = { t?: number; seq?: number; runId?: string; botId?: str
 
 export interface SpaceDetail {
   space: Space;
+  session: SpaceSession;
+  sessions: SpaceSession[];
   events: SpaceEvent[] | null;
   members: SpaceMemberLive[];
 }
@@ -434,9 +447,10 @@ export type Push =
   | { kind: "agent_update"; agentUpdate: AgentUpdateProgress }
   | { kind: "term_out"; termOut: TermOut }
   | { kind: "term_exit"; termExit: TermExit }
-  | { kind: "space_events"; spaceId: string; events: SpaceEvent[] }
+  | { kind: "space_events"; spaceId: string; sessionId?: string; events: SpaceEvent[] }
   | { kind: "space_meta"; spaceId: string; space: Space }
-  | { kind: "space_live"; spaceId: string; spaceMembers: SpaceMemberLive[] }
+  | { kind: "space_live"; spaceId: string; sessionId?: string; spaceMembers: SpaceMemberLive[] }
+  | { kind: "space_session_removed"; spaceId: string; sessionId: string }
   | { kind: "space_removed"; spaceId: string };
 
 export type AgentUpdateChannel = "mise" | "npm" | "bun" | "pnpm" | "brew" | "native" | "unknown";

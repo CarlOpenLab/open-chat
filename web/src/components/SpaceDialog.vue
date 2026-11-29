@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import {
   CloseOutlined,
-  DeleteOutlined,
   FolderOpenOutlined,
-  PlusOutlined,
   ReloadOutlined,
   SmileOutlined,
   SyncOutlined,
@@ -15,17 +13,16 @@ import { api, inApp } from "../api";
 import { randomBotAvatar, resolveBotAvatar } from "../botAvatar";
 import {
   createSpace,
-  deleteSpace,
   openBots,
   probeModels,
   refreshAgents,
+  saveSettings,
   store,
   updateSpace,
 } from "../store";
 import type { Bot, ConfigSelectOption, SpaceFiles, SpaceInput } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import BotAvatarPicker from "./BotAvatarPicker.vue";
-import FolderPicker from "./FolderPicker.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 
 const props = defineProps<{
@@ -37,7 +34,7 @@ const emit = defineEmits<{
 }>();
 
 type PermPolicy = "inherit" | "allow" | "ask";
-type DialogTab = "basic" | "soul" | "memory" | "roster";
+type DialogTab = "basic" | "soul" | "memory" | "roster" | "bot";
 type LeaderMode = "agent" | "bot";
 
 const editId = computed(() => store.spaceDialogEditId);
@@ -64,8 +61,6 @@ const draftSoul = ref("");
 const draftMemory = ref("");
 const loadingFiles = ref(false);
 const saving = ref(false);
-const folderOpen = ref(false);
-const deleteConfirmOpen = ref(false);
 
 const allBots = computed<Bot[]>(() => store.settings?.bots ?? []);
 const selectedBots = computed<Bot[]>(() =>
@@ -73,6 +68,99 @@ const selectedBots = computed<Bot[]>(() =>
     .map((id) => allBots.value.find((b) => b.id === id))
     .filter((b): b is Bot => Boolean(b)),
 );
+
+// Member area: BotsDialog-style vertical list on the left + detail pane on the right.
+const LEADER_ROW_ID = "__space_leader__";
+const memberDetailId = ref("");
+
+// Dedicated space Leader (agent mode) has no Bot record; synthesize a rail row for it.
+const leaderDraftBot = computed<Bot | null>(() => {
+  if (leaderMode.value !== "agent") return null;
+  return {
+    id: LEADER_ROW_ID,
+    name: leaderName.value || "Leader",
+    description: "空间专属超管 Bot",
+    avatar: leaderAvatar.value,
+    agentId: leaderAgentId.value,
+    modelConfigId: leaderModelConfigId.value,
+    modelValue: leaderModelValue.value,
+    enabled: true,
+  };
+});
+
+const railBots = computed<Bot[]>(() => {
+  const members = allBots.value.filter((b) => memberBotIds.value.includes(b.id));
+  return leaderDraftBot.value ? [leaderDraftBot.value, ...members] : members;
+});
+const addableBots = computed<Bot[]>(() => allBots.value.filter((b) => !memberBotIds.value.includes(b.id)));
+
+const detailBot = computed<Bot | null>(() => {
+  if (memberDetailId.value === LEADER_ROW_ID) return leaderDraftBot.value;
+  return allBots.value.find((b) => b.id === memberDetailId.value) ?? null;
+});
+const detailAgent = computed(() =>
+  detailBot.value ? store.agents.find((a) => a.id === detailBot.value!.agentId) ?? null : null,
+);
+const memberModelMeta = computed(() =>
+  detailBot.value && detailBot.value.id !== LEADER_ROW_ID
+    ? flattenModelOptions(detailBot.value.agentId)
+    : { configId: "", options: [] },
+);
+const memberModelOptions = computed(() => [
+  { value: "", label: "跟随 Agent 默认模型" },
+  ...memberModelMeta.value.options,
+]);
+const probingMemberModel = computed(() =>
+  Boolean(
+    detailBot.value &&
+      detailBot.value.id !== LEADER_ROW_ID &&
+      store.probingModels[detailBot.value.agentId],
+  ),
+);
+
+// Per-member model override persists on the Bot itself (global setting, same as BotsDialog).
+async function onPickMemberModel(value: string) {
+  const b = detailBot.value;
+  if (!b || b.id === LEADER_ROW_ID) return;
+  const modelValue = value || "";
+  const next = (store.settings?.bots ?? []).map((x) =>
+    x.id === b.id
+      ? { ...x, modelConfigId: modelValue ? memberModelMeta.value.configId || "model" : "", modelValue }
+      : x,
+  );
+  try {
+    await saveSettings({ bots: next });
+    message.success(`已更新「${b.name}」的默认模型`);
+  } catch (e) {
+    message.error(e instanceof Error ? e.message : String(e));
+  }
+}
+
+function selectMemberDetail(b: Bot) {
+  memberDetailId.value = b.id;
+  activeTab.value = "bot";
+  void probeModels(b.agentId, cwd.value || "");
+}
+
+const railNav = computed<{ key: DialogTab; label: string; icon: string }[]>(() => {
+  const items: { key: DialogTab; label: string; icon: string }[] = [
+    { key: "basic", label: "基础与成员", icon: "lucide:settings-2" },
+  ];
+  if (isEdit.value) {
+    items.push(
+      { key: "soul", label: "SOUL.md", icon: "lucide:file-text" },
+      { key: "memory", label: "MEMORY.md", icon: "lucide:brain" },
+      { key: "roster", label: "ROSTER.md", icon: "lucide:users-round" },
+    );
+  }
+  return items;
+});
+
+function editDetailBot() {
+  if (!detailBot.value) return;
+  emit("update:open", false);
+  openBots("list", detailBot.value.id);
+}
 
 const enabledAgents = computed(() =>
   [...store.agents]
@@ -121,14 +209,6 @@ const probingLeaderModel = computed(() => Boolean(leaderAgentId.value && store.p
 
 function botAgentName(agentId: string): string {
   return store.agents.find((a) => a.id === agentId)?.name || agentId;
-}
-
-function shortPath(p: string): string {
-  if (!p) return "";
-  const home = store.boot?.home ?? "";
-  if (home && p === home) return "~";
-  if (home && p.startsWith(home + "/")) return "~" + p.slice(home.length);
-  return p;
 }
 
 function rollLeaderAvatar() {
@@ -200,6 +280,7 @@ watch(
         void probeModels(leaderAgentId.value, "");
       }
     }
+    memberDetailId.value = leaderDraftBot.value?.id ?? allBots.value.find((b) => memberBotIds.value.includes(b.id))?.id ?? "";
   },
 );
 
@@ -243,19 +324,6 @@ function setLeadBot(botId: string) {
 function onPickLeaderModel(value: string) {
   leaderModelValue.value = value || "";
   leaderModelConfigId.value = value ? leaderModelMeta.value.configId : "";
-}
-
-async function pickFolder() {
-  if (inApp) {
-    try {
-      const picked = await api.pickFolder();
-      if (picked) cwd.value = picked;
-      return;
-    } catch {
-      /* fallback to in-page folder picker */
-    }
-  }
-  folderOpen.value = true;
 }
 
 async function revealSpaceDir() {
@@ -321,29 +389,13 @@ async function submit() {
   }
 }
 
-async function confirmDeleteSpace() {
-  if (!editId.value) return;
-  const id = editId.value;
-  deleteConfirmOpen.value = false;
-  try {
-    await deleteSpace(id);
-    emit("update:open", false);
-    message.success("协作空间已删除");
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
-  }
-}
 
-function goCreateBot() {
-  emit("update:open", false);
-  openBots("create");
-}
 </script>
 
 <template>
   <Modal
     :open="props.open"
-    :width="isEdit ? 680 : 580"
+    :width="isEdit ? 720 : 640"
     :footer="null"
     :closable="false"
     wrap-class-name="oc-settings-modal"
@@ -353,29 +405,14 @@ function goCreateBot() {
     <div class="flex flex-col max-h-[min(84dvh,680px)] bg-modal overflow-hidden">
       <!-- Header -->
       <header class="flex-none h-[52px] px-5 border-0 border-b border-solid border-line flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <div class="text-[14px] font-semibold text-ink leading-tight">
-            {{ isEdit ? "协作空间设定" : "新建协作空间" }}
-          </div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">
-            每个空间内置专属超管 Bot（Leader）统筹调度，并拥有独立 SOUL / MEMORY 目录
-          </div>
+        <div class="min-w-0 text-[14px] font-semibold text-ink">
+          {{ isEdit ? "协作空间设定" : "新建协作空间" }}
         </div>
 
         <div class="flex items-center gap-1 flex-none">
-          <Tooltip v-if="isEdit" title="删除协作空间">
-            <button
-              type="button"
-              class="inline-grid place-items-center w-7 h-7 border-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-err-soft hover:text-err"
-              aria-label="删除协作空间"
-              @click="deleteConfirmOpen = true"
-            >
-              <DeleteOutlined class="text-[13px]" />
-            </button>
-          </Tooltip>
           <button
             type="button"
-            class="inline-grid place-items-center w-7 h-7 border-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
+            class="inline-grid place-items-center w-7 h-7 border-0 p-0 rounded-[7px] bg-transparent text-ink-3 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
             aria-label="关闭"
             @click="emit('update:open', false)"
           >
@@ -384,57 +421,137 @@ function goCreateBot() {
         </div>
       </header>
 
-      <!-- Edit Mode Document Tabs -->
-      <div
-        v-if="isEdit"
-        class="flex-none px-5 pt-2 pb-0 border-0 border-b border-solid border-line flex items-center gap-1"
-      >
-        <button
-          v-for="tab in ([
-            { key: 'basic', label: '基础与成员' },
-            { key: 'soul', label: 'SOUL.md' },
-            { key: 'memory', label: 'MEMORY.md' },
-            { key: 'roster', label: 'ROSTER.md' },
-          ] as const)"
-          :key="tab.key"
-          type="button"
-          class="relative h-8 px-3 border-0 bg-transparent text-[12.5px] cursor-pointer rounded-t-[7px] transition-colors"
-          :class="
-            activeTab === tab.key
-              ? 'text-ink fw-580 after:content-[\'\'] after:absolute after:left-2 after:right-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-ink-solid'
-              : 'text-ink-3 hover:text-ink-2'
-          "
-          @click="activeTab = tab.key"
-        >
-          {{ tab.label }}
-        </button>
-
-        <div class="ml-auto flex items-center gap-1 pb-1.5">
-          <Tooltip v-if="files?.dir && inApp" :title="`在访达中打开：${files.dir}`">
+      <!-- Body: left rail (pages + bots) / right content -->
+      <div class="flex-1 min-h-0 flex">
+        <!-- Left rail -->
+        <aside class="w-[176px] flex-none min-h-0 border-0 border-r border-solid border-line bg-hover/25 flex flex-col">
+          <nav class="flex-none px-2 pt-3 pb-1.5 flex flex-col gap-[2px]">
             <button
+              v-for="item in railNav"
+              :key="item.key"
               type="button"
-              class="inline-flex items-center gap-1 h-6 px-2 rounded-[6px] border-0 bg-transparent text-[11px] text-ink-3 cursor-pointer hover:bg-hover hover:text-ink"
-              @click="revealSpaceDir"
+              class="h-[30px] px-2.5 rounded-[8px] border-0 flex items-center gap-2 text-[12.5px] text-left cursor-pointer transition-colors duration-120"
+              :class="activeTab === item.key ? 'bg-active text-ink fw-580' : 'bg-transparent text-ink-2 hover:bg-hover hover:text-ink'"
+              @click="activeTab = item.key"
             >
-              <FolderOpenOutlined />
-              <span>打开目录</span>
+              <Icon :icon="item.icon" :width="13" :height="13" class="flex-none opacity-80" />
+              <span class="truncate">{{ item.label }}</span>
             </button>
-          </Tooltip>
-          <Tooltip v-if="editId" title="重新加载文件">
-            <button
-              type="button"
-              class="inline-grid place-items-center w-6 h-6 rounded-[6px] border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-hover hover:text-ink"
-              :disabled="loadingFiles"
-              @click="reloadFiles(editId)"
-            >
-              <ReloadOutlined :spin="loadingFiles" class="text-[11px]" />
-            </button>
-          </Tooltip>
-        </div>
-      </div>
+          </nav>
 
-      <!-- Body -->
-      <div class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-4">
+          <div class="flex-none mx-3 my-1 h-[1px] bg-line" />
+          <div class="flex-none px-3 pb-1 text-[10.5px] text-ink-3 flex items-center justify-between">
+            <span>协作 Bot</span>
+            <span class="inline-flex items-center gap-1.5">
+              <Popover trigger="click" placement="bottomRight" :arrow="false">
+                <template #content>
+                  <div class="w-[208px] max-h-[240px] overflow-y-auto flex flex-col gap-[2px] -mx-2 -my-1 py-1">
+                    <button
+                      v-for="b in addableBots"
+                      :key="b.id"
+                      type="button"
+                      class="mx-2 min-w-0 px-1.5 py-1.5 rounded-[8px] border-0 flex items-center gap-2 text-left cursor-pointer transition-colors duration-120 bg-transparent hover:bg-hover"
+                      @click="toggleMember(b.id)"
+                    >
+                      <BotAvatar :avatar="b.avatar" :name="b.name" :size="22" class="rounded-full flex-none" />
+                      <span class="min-w-0 flex-1 flex flex-col">
+                        <span class="text-[12px] fw-500 text-ink-2 truncate">{{ b.name }}</span>
+                        <span class="text-[10.5px] text-ink-3 truncate">{{ botAgentName(b.agentId) }}</span>
+                      </span>
+                      <Icon icon="lucide:plus" :width="12" :height="12" class="text-ink-3 flex-none" />
+                    </button>
+                    <div v-if="addableBots.length === 0" class="px-3 py-3 text-[11.5px] text-ink-3 text-center">
+                      全部 Bot 都已加入空间
+                    </div>
+                  </div>
+                </template>
+                <Tooltip title="添加 Bot 到空间">
+                  <button
+                    type="button"
+                    class="w-[18px] h-[18px] rounded-[5px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer transition-colors hover:bg-active hover:text-ink"
+                    aria-label="添加 Bot 到空间"
+                  >
+                    <Icon icon="lucide:plus" :width="12" :height="12" />
+                  </button>
+                </Tooltip>
+              </Popover>
+            </span>
+          </div>
+
+          <div class="flex-1 min-h-0 overflow-y-auto px-2 pb-2 flex flex-col gap-[2px]">
+            <template v-if="railBots.length > 0">
+              <button
+                v-for="b in railBots"
+                :key="b.id"
+                type="button"
+                class="group/row w-full min-w-0 px-1.5 py-1.5 rounded-[8px] border-0 flex items-center gap-2 text-left cursor-pointer transition-colors duration-120"
+                :class="activeTab === 'bot' && memberDetailId === b.id ? 'bg-active/80' : 'bg-transparent hover:bg-hover'"
+                @click="selectMemberDetail(b)"
+              >
+                <BotAvatar :avatar="b.avatar" :name="b.name" :size="24" class="rounded-full flex-none" />
+                <span class="min-w-0 flex-1 flex flex-col">
+                  <span class="flex items-center gap-1 min-w-0">
+                    <span
+                      class="text-[12px] truncate"
+                      :class="activeTab === 'bot' && memberDetailId === b.id ? 'fw-580 text-ink' : 'fw-500 text-ink-2'"
+                    >
+                      {{ b.name }}
+                    </span>
+                    <Icon
+                      v-if="b.id === LEADER_ROW_ID || (leaderMode === 'bot' && leadBotId === b.id)"
+                      icon="lucide:crown"
+                      :width="10"
+                      :height="10"
+                      class="text-warn flex-none"
+                    />
+                  </span>
+                  <span class="text-[10.5px] text-ink-3 truncate">{{ botAgentName(b.agentId) }}</span>
+                </span>
+                <span
+                  v-if="b.id !== LEADER_ROW_ID"
+                  title="移出空间"
+                  class="w-[18px] h-[18px] rounded-[5px] border-0 bg-transparent text-ink-3 inline-grid place-items-center flex-none opacity-0 group-hover/row:opacity-100 hover:bg-err-soft hover:text-err transition-opacity duration-120"
+                  @click.stop="toggleMember(b.id)"
+                >
+                  <Icon icon="lucide:x" :width="10" :height="10" />
+                </span>
+              </button>
+            </template>
+            <div v-else class="px-2 py-2 text-[11px] text-ink-3 leading-[1.55]">
+              还没有成员 Bot，点右上角 + 从 Bot 列表添加
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right content pane -->
+        <div class="flex-1 min-w-0 min-h-0 flex flex-col">
+          <div
+            v-if="isEdit && (activeTab === 'soul' || activeTab === 'memory' || activeTab === 'roster')"
+            class="flex-none flex items-center justify-end gap-1 px-5 pt-3"
+          >
+            <Tooltip v-if="files?.dir && inApp" :title="`在访达中打开：${files.dir}`">
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 h-6 px-2 rounded-[6px] border-0 bg-transparent text-[11px] text-ink-3 cursor-pointer hover:bg-hover hover:text-ink"
+                @click="revealSpaceDir"
+              >
+                <FolderOpenOutlined />
+                <span>打开目录</span>
+              </button>
+            </Tooltip>
+            <Tooltip v-if="editId" title="重新加载文件">
+              <button
+                type="button"
+                class="inline-grid place-items-center w-6 h-6 rounded-[6px] border-0 p-0 bg-transparent text-ink-3 cursor-pointer hover:bg-hover hover:text-ink"
+                :disabled="loadingFiles"
+                @click="reloadFiles(editId)"
+              >
+                <ReloadOutlined :spin="loadingFiles" class="text-[11px]" />
+              </button>
+            </Tooltip>
+          </div>
+
+          <div class="flex-1 min-h-0 overflow-y-auto px-5 py-4 flex flex-col gap-4">
         <template v-if="activeTab === 'basic'">
           <!-- Space Basic Info -->
           <div class="flex flex-col gap-2.5">
@@ -459,254 +576,9 @@ function goCreateBot() {
                 />
               </div>
             </div>
-
-            <!-- Compact Working Directory Row -->
-            <div class="flex items-center gap-2">
-              <div
-                class="flex-1 min-w-0 h-8 px-2.5 rounded-[8px] border border-solid border-line bg-hover/60 flex items-center gap-2 text-[12px] font-mono"
-                :class="cwd ? 'text-ink' : 'text-ink-3'"
-              >
-                <FolderOpenOutlined class="flex-none text-ink-3" />
-                <span class="truncate">{{ cwd ? shortPath(cwd) : "工作目录：默认使用空间专属文件夹（可选绑定代码仓）" }}</span>
-              </div>
-              <Button size="small" @click="pickFolder">绑定目录</Button>
-              <Button v-if="cwd" size="small" @click="cwd = ''">清除</Button>
-            </div>
           </div>
 
           <div class="h-[1px] bg-line" />
-
-          <!-- Space Super-Admin Leader Bot Section (Clean BotsDialog-native style) -->
-          <div class="flex flex-col gap-3">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <span class="text-[12.5px] fw-600 text-ink">空间超管 Bot（Leader）</span>
-                <span class="px-1.5 h-[17px] rounded-full bg-hover border border-solid border-line text-[10px] text-ink-2 inline-flex items-center">
-                  超级管理员
-                </span>
-              </div>
-              <button
-                v-if="allBots.length > 0"
-                type="button"
-                class="border-0 bg-transparent p-0 text-[11.5px] text-ink-3 cursor-pointer transition-colors hover:text-ink"
-                @click="leaderMode = leaderMode === 'agent' ? 'bot' : 'agent'"
-              >
-                {{ leaderMode === "agent" ? "改从已有 Bot 指定 →" : "← 使用空间专属超管 Bot" }}
-              </button>
-            </div>
-
-            <!-- Mode A: Dedicated Space Super-Admin Bot (Default) -->
-            <div
-              v-if="leaderMode === 'agent'"
-              class="rounded-[12px] border border-solid border-line bg-hover/40 p-3.5 flex flex-col gap-3"
-            >
-              <!-- Avatar + Leader Bot Name (exact BotsDialog rhythm) -->
-              <div class="flex items-center gap-3.5">
-                <Popover
-                  v-model:open="avatarPickerOpen"
-                  trigger="click"
-                  placement="bottomLeft"
-                  :arrow="false"
-                >
-                  <template #content>
-                    <BotAvatarPicker
-                      :avatar="leaderAvatar"
-                      :name="leaderName || 'Leader'"
-                      @select="onSelectLeaderAvatar"
-                    />
-                  </template>
-                  <Tooltip title="点击定制超管 Bot 形象" :mouse-enter-delay="0.35">
-                    <button
-                      type="button"
-                      class="relative w-[54px] h-[54px] rounded-full border-0 bg-transparent inline-flex items-center justify-center cursor-pointer overflow-visible p-0 transition-transform duration-150 hover:scale-[1.04]"
-                      aria-label="定制超管 Bot 头像"
-                    >
-                      <BotAvatar
-                        ref="previewAvatarRef"
-                        :avatar="leaderAvatar"
-                        :name="leaderName || 'Leader'"
-                        :size="54"
-                        state="happy"
-                        animated
-                        interactive
-                      />
-                      <span
-                        class="absolute -right-0.5 -bottom-0.5 w-[18px] h-[18px] rounded-full bg-modal border border-solid border-line-strong grid place-items-center text-warn shadow-card"
-                      >
-                        <Icon icon="lucide:crown" :width="10" :height="10" />
-                      </span>
-                    </button>
-                  </Tooltip>
-                </Popover>
-
-                <div class="flex-1 min-w-0 flex flex-col gap-1.5">
-                  <div class="flex items-center gap-2">
-                    <Input
-                      v-model:value="leaderName"
-                      :maxlength="24"
-                      placeholder="Leader"
-                      class="flex-1 !text-[13px] fw-560"
-                    />
-                    <button
-                      type="button"
-                      class="inline-flex items-center gap-1 h-7 px-2 rounded-[7px] border border-solid border-line bg-modal text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:border-line-strong hover:text-ink"
-                      @click="rollLeaderAvatar"
-                    >
-                      <SyncOutlined class="text-[11px]" />
-                      <span>随机</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="inline-flex items-center gap-1 h-7 px-2 rounded-[7px] border border-solid border-line bg-modal text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:border-line-strong hover:text-ink"
-                      @click="avatarPickerOpen = !avatarPickerOpen"
-                    >
-                      <SmileOutlined class="text-[11px]" />
-                      <span>定制</span>
-                    </button>
-                  </div>
-                  <div class="text-[11px] text-ink-3">
-                    属于本空间的专属 Bot：未 @ 时默认响应、拆解派发给成员、维护空间 MEMORY.md
-                  </div>
-                </div>
-              </div>
-
-              <!-- Agent chips + Model Select -->
-              <div class="flex flex-col gap-2">
-                <div class="flex flex-wrap gap-1.5">
-                  <button
-                    v-for="a in enabledAgents"
-                    :key="a.id"
-                    type="button"
-                    class="inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[8px] border border-solid text-[12px] cursor-pointer transition-all duration-130"
-                    :class="
-                      leaderAgentId === a.id
-                        ? 'border-ink-solid bg-modal text-ink fw-580 shadow-card'
-                        : a.available
-                          ? 'border-line bg-modal/60 text-ink-2 hover:border-line-strong hover:text-ink'
-                          : 'border-dashed border-line bg-transparent text-ink-3 opacity-55 hover:opacity-100'
-                    "
-                    @click="leaderAgentId = a.id"
-                  >
-                    <ProviderIcon :id="a.id" :name="a.name" :size="13.5" />
-                    <span>{{ a.name }}</span>
-                  </button>
-                </div>
-
-                <div class="flex items-center gap-2">
-                  <span class="text-[11.5px] text-ink-3 flex-none">模型</span>
-                  <Select
-                    size="small"
-                    :value="leaderModelValue"
-                    :options="leaderModelOptions"
-                    :loading="probingLeaderModel"
-                    class="w-[220px]"
-                    @change="(v) => onPickLeaderModel(String(v ?? ''))"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <!-- Mode B: Appoint an Existing Member Bot as Leader -->
-            <div
-              v-else
-              class="rounded-[12px] border border-solid border-line bg-hover/40 p-3 flex flex-col gap-2"
-            >
-              <div v-if="selectedBots.length > 0" class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="b in selectedBots"
-                  :key="b.id"
-                  type="button"
-                  class="inline-flex items-center gap-1.5 h-[30px] pl-1.5 pr-2.5 rounded-full border border-solid text-[12px] cursor-pointer transition-all duration-130"
-                  :class="
-                    leadBotId === b.id
-                      ? 'border-ink-solid bg-modal text-ink fw-580 shadow-card'
-                      : 'border-line bg-modal/60 text-ink-2 hover:border-line-strong hover:text-ink'
-                  "
-                  @click="setLeadBot(b.id)"
-                >
-                  <BotAvatar :avatar="b.avatar" :name="b.name" :size="18" class="rounded-full" />
-                  <span>{{ b.name }}</span>
-                  <Icon v-if="leadBotId === b.id" icon="lucide:crown" :width="11" :height="11" class="text-warn" />
-                </button>
-              </div>
-              <div v-else class="text-[12px] text-ink-3">
-                请先在下方选择至少 1 个成员 Bot，再指定其中一位担任本空间超管。
-              </div>
-            </div>
-          </div>
-
-          <!-- Worker Member Bots -->
-          <div class="flex flex-col gap-2">
-            <div class="flex items-center justify-between">
-              <label class="text-[12.5px] fw-600 text-ink">
-                拉入协作 Bot
-                <span class="text-[11.5px] fw-400 text-ink-3 ml-1">（已选 {{ memberBotIds.length }}）</span>
-              </label>
-              <button
-                type="button"
-                class="inline-flex items-center gap-1 border-0 bg-transparent text-[11.5px] text-ink-2 cursor-pointer px-1.5 py-0.5 rounded-[6px] hover:bg-hover hover:text-ink"
-                @click="goCreateBot"
-              >
-                <PlusOutlined class="text-[11px]" />
-                <span>新建 Bot</span>
-              </button>
-            </div>
-
-            <div
-              v-if="allBots.length === 0"
-              class="rounded-[10px] border border-dashed border-line-strong bg-hover/40 p-3.5 flex items-center justify-between gap-3"
-            >
-              <div class="flex items-center gap-2 min-w-0 text-[12px] text-ink-3">
-                <Icon icon="lucide:bot" :width="16" :height="16" class="flex-none" />
-                <span>暂无其他 Bot，可以先直接创建空间，后续随时再拉专长 Bot 进来</span>
-              </div>
-              <Button size="small" @click="goCreateBot">新建 Bot</Button>
-            </div>
-
-            <div v-else class="grid grid-cols-2 gap-2">
-              <div
-                v-for="b in allBots"
-                :key="b.id"
-                role="button"
-                tabindex="0"
-                class="group relative p-2.5 rounded-[10px] border border-solid flex items-center gap-2.5 cursor-pointer transition-all duration-140 select-none"
-                :class="
-                  memberBotIds.includes(b.id)
-                    ? 'border-ink-solid bg-active/65 shadow-card'
-                    : 'border-line bg-hover/45 hover:border-line-strong hover:bg-hover'
-                "
-                @click="toggleMember(b.id)"
-                @keydown.enter.prevent="toggleMember(b.id)"
-              >
-                <BotAvatar :avatar="b.avatar" :name="b.name" :size="28" class="rounded-full flex-none" />
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-1.5">
-                    <span class="text-[12.5px] fw-560 text-ink truncate">{{ b.name }}</span>
-                    <Icon
-                      v-if="leaderMode === 'bot' && leadBotId === b.id && memberBotIds.includes(b.id)"
-                      icon="lucide:crown"
-                      :width="11"
-                      :height="11"
-                      class="text-warn flex-none"
-                    />
-                  </div>
-                  <div class="text-[11px] text-ink-3 truncate mt-[1px]">
-                    {{ b.description || botAgentName(b.agentId) }}
-                  </div>
-                </div>
-                <span
-                  class="w-4 h-4 rounded-full border border-solid inline-grid place-items-center flex-none transition-colors"
-                  :class="
-                    memberBotIds.includes(b.id)
-                      ? 'border-ink-solid bg-ink-solid text-ink-inv'
-                      : 'border-line-strong bg-transparent'
-                  "
-                >
-                  <Icon v-if="memberBotIds.includes(b.id)" icon="lucide:check" :width="10" :height="10" />
-                </span>
-              </div>
-            </div>
-          </div>
 
           <!-- Compact Permission Policy Row -->
           <div class="flex items-center justify-between gap-3 pt-1">
@@ -775,6 +647,209 @@ function goCreateBot() {
             >{{ files?.roster || "（加载中…）" }}</pre>
           </div>
         </template>
+
+        <!-- Member Bot Detail -->
+        <template v-else-if="activeTab === 'bot'">
+          <!-- Leader config (moved from 基础与成员) -->
+          <template v-if="detailBot && detailBot.id === LEADER_ROW_ID">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5">
+                <span class="text-[12.5px] fw-600 text-ink">空间超管 Bot（Leader）</span>
+                <span class="px-1.5 h-[17px] rounded-full bg-hover border border-solid border-line text-[10px] text-ink-2 inline-flex items-center">
+                  超级管理员
+                </span>
+              </div>
+              <button
+                v-if="allBots.length > 0"
+                type="button"
+                class="border-0 bg-transparent p-0 text-[11.5px] text-ink-3 cursor-pointer transition-colors hover:text-ink"
+                @click="leaderMode = leaderMode === 'agent' ? 'bot' : 'agent'"
+              >
+                {{ leaderMode === "agent" ? "改从已有 Bot 指定 →" : "← 使用空间专属超管 Bot" }}
+              </button>
+            </div>
+
+            <!-- Mode A: dedicated space super-admin bot -->
+            <div v-if="leaderMode === 'agent'" class="rounded-[12px] border border-solid border-line bg-hover/40 p-3.5 flex flex-col gap-3">
+              <div class="flex items-center gap-3.5">
+                <Popover v-model:open="avatarPickerOpen" trigger="click" placement="bottomLeft" :arrow="false">
+                  <template #content>
+                    <BotAvatarPicker :avatar="leaderAvatar" :name="leaderName || 'Leader'" @select="onSelectLeaderAvatar" />
+                  </template>
+                  <Tooltip title="点击定制超管 Bot 形象" :mouse-enter-delay="0.35">
+                    <button
+                      type="button"
+                      class="relative w-[54px] h-[54px] rounded-full border-0 bg-transparent inline-flex items-center justify-center cursor-pointer overflow-visible p-0 transition-transform duration-150 hover:scale-[1.04]"
+                      aria-label="定制超管 Bot 头像"
+                    >
+                      <BotAvatar
+                        ref="previewAvatarRef"
+                        :avatar="leaderAvatar"
+                        :name="leaderName || 'Leader'"
+                        :size="54"
+                        state="happy"
+                        animated
+                        interactive
+                      />
+                      <span class="absolute -right-0.5 -bottom-0.5 w-[18px] h-[18px] rounded-full bg-modal border border-solid border-line-strong grid place-items-center text-warn shadow-card">
+                        <Icon icon="lucide:crown" :width="10" :height="10" />
+                      </span>
+                    </button>
+                  </Tooltip>
+                </Popover>
+
+                <div class="flex-1 min-w-0 flex flex-col gap-1.5">
+                  <div class="flex items-center gap-2">
+                    <Input v-model:value="leaderName" :maxlength="24" placeholder="Leader" class="flex-1 !text-[13px] fw-560" />
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 h-7 px-2 rounded-[7px] border border-solid border-line bg-modal text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:border-line-strong hover:text-ink"
+                      @click="rollLeaderAvatar"
+                    >
+                      <SyncOutlined class="text-[11px]" />
+                      <span>随机</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1 h-7 px-2 rounded-[7px] border border-solid border-line bg-modal text-[11px] text-ink-2 cursor-pointer flex-none transition-colors hover:border-line-strong hover:text-ink"
+                      @click="avatarPickerOpen = !avatarPickerOpen"
+                    >
+                      <SmileOutlined class="text-[11px]" />
+                      <span>定制</span>
+                    </button>
+                  </div>
+                  <div class="text-[11px] text-ink-3">
+                    属于本空间的专属 Bot：未 @ 时默认响应、拆解派发给成员、维护空间 MEMORY.md
+                  </div>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-2">
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    v-for="a in enabledAgents"
+                    :key="a.id"
+                    type="button"
+                    class="inline-flex items-center gap-1.5 h-[28px] px-2.5 rounded-[8px] border border-solid text-[12px] cursor-pointer transition-all duration-130"
+                    :class="
+                      leaderAgentId === a.id
+                        ? 'border-ink-solid bg-modal text-ink fw-580 shadow-card'
+                        : a.available
+                          ? 'border-line bg-modal/60 text-ink-2 hover:border-line-strong hover:text-ink'
+                          : 'border-dashed border-line bg-transparent text-ink-3 opacity-55 hover:opacity-100'
+                    "
+                    @click="leaderAgentId = a.id"
+                  >
+                    <ProviderIcon :id="a.id" :name="a.name" :size="13.5" />
+                    <span>{{ a.name }}</span>
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <span class="text-[11.5px] text-ink-3 flex-none">模型</span>
+                  <Select
+                    size="small"
+                    :value="leaderModelValue"
+                    :options="leaderModelOptions"
+                    :loading="probingLeaderModel"
+                    class="w-[220px]"
+                    @change="(v) => onPickLeaderModel(String(v ?? ''))"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <!-- Mode B: appoint an existing member bot as leader -->
+            <div v-else class="rounded-[12px] border border-solid border-line bg-hover/40 p-3 flex flex-col gap-2">
+              <div v-if="selectedBots.length > 0" class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="b in selectedBots"
+                  :key="b.id"
+                  type="button"
+                  class="inline-flex items-center gap-1.5 h-[30px] pl-1.5 pr-2.5 rounded-full border border-solid text-[12px] cursor-pointer transition-all duration-130"
+                  :class="
+                    leadBotId === b.id
+                      ? 'border-ink-solid bg-modal text-ink fw-580 shadow-card'
+                      : 'border-line bg-modal/60 text-ink-2 hover:border-line-strong hover:text-ink'
+                  "
+                  @click="setLeadBot(b.id)"
+                >
+                  <BotAvatar :avatar="b.avatar" :name="b.name" :size="18" class="rounded-full" />
+                  <span>{{ b.name }}</span>
+                  <Icon v-if="leadBotId === b.id" icon="lucide:crown" :width="11" :height="11" class="text-warn" />
+                </button>
+              </div>
+              <div v-else class="text-[12px] text-ink-3">
+                请先点右上角 + 添加成员 Bot，再指定其中一位担任本空间超管。
+              </div>
+            </div>
+          </template>
+
+          <!-- Member bot detail -->
+          <div v-else-if="detailBot" class="flex flex-col gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <BotAvatar :avatar="detailBot.avatar" :name="detailBot.name" :size="40" class="rounded-full flex-none" />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-[14px] fw-580 text-ink truncate">{{ detailBot.name }}</span>
+                  <Icon
+                    v-if="leaderMode === 'bot' && leadBotId === detailBot.id && memberBotIds.includes(detailBot.id)"
+                    icon="lucide:crown"
+                    :width="13"
+                    :height="13"
+                    class="text-warn flex-none"
+                  />
+                  <span
+                    v-if="detailAgent && !detailAgent.available"
+                    class="text-[10px] text-ink-3 px-1 h-[15px] rounded-[4px] bg-hover border border-solid border-line inline-flex items-center flex-none"
+                  >
+                    未安装
+                  </span>
+                </div>
+                <div v-if="detailBot.description" class="text-[11.5px] text-ink-3 truncate mt-[1px]">
+                  {{ detailBot.description }}
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-[10px] border border-solid border-line bg-hover/45 flex flex-col overflow-hidden">
+              <div class="flex items-center gap-2 px-3 py-2">
+                <span class="text-[11px] text-ink-3 w-[52px] flex-none">供应商</span>
+                <ProviderIcon v-if="detailAgent" :id="detailAgent.id" :name="detailAgent.name" :size="14" />
+                <span class="text-[12.5px] text-ink-2 truncate">{{ detailAgent?.name || botAgentName(detailBot.agentId) }}</span>
+              </div>
+              <div class="flex items-center gap-2 px-3 py-2 border-0 border-t border-solid border-line">
+                <span class="text-[11px] text-ink-3 w-[52px] flex-none">模型</span>
+                <Select
+                  size="small"
+                  class="flex-1 min-w-0"
+                  :value="detailBot.modelValue || ''"
+                  :options="memberModelOptions"
+                  :loading="probingMemberModel"
+                  placeholder="跟随 Agent 默认模型"
+                  @change="(v) => onPickMemberModel(String(v ?? ''))"
+                />
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <Button size="small" @click="toggleMember(detailBot.id)">移出空间</Button>
+              <Button
+                v-if="leaderMode === 'bot' && leadBotId !== detailBot.id"
+                size="small"
+                @click="setLeadBot(detailBot.id)"
+              >
+                设为超管
+              </Button>
+              <Button size="small" @click="editDetailBot">编辑 Bot</Button>
+            </div>
+          </div>
+          <div v-else class="flex-1 grid place-items-center text-[12px] text-ink-3 py-10">
+            在左侧选择一个 Bot，查看它的供应商与模型
+          </div>
+        </template>
+      </div>
+        </div>
       </div>
 
       <!-- Footer -->
@@ -785,27 +860,5 @@ function goCreateBot() {
         </Button>
       </footer>
     </div>
-  </Modal>
-
-  <FolderPicker
-    v-model:open="folderOpen"
-    :path="cwd || store.currentCwd || ''"
-    @pick="(dir) => { cwd = dir; folderOpen = false; }"
-  />
-
-  <Modal
-    :open="deleteConfirmOpen"
-    title="删除这个协作空间？"
-    :width="380"
-    centered
-    ok-text="删除"
-    cancel-text="取消"
-    :ok-button-props="{ danger: true }"
-    @ok="confirmDeleteSpace"
-    @cancel="deleteConfirmOpen = false"
-  >
-    <p class="m-0 text-[13px] text-ink-2">
-      将删除「{{ name }}」的聊天记录以及空间文件夹（SOUL.md / MEMORY.md / ROSTER.md），各个成员 Bot 本身不受影响。
-    </p>
   </Modal>
 </template>
