@@ -907,12 +907,21 @@ async function refreshFiles() {
 
 <template>
   <aside
-    v-show="props.open"
-    class="flex-none h-full min-h-0 relative flex flex-col bg-sidebar glass border-0 border-l border-solid border-line z-8"
-    :class="{ 'select-none': resizing }"
-    :style="{ width: `${effectiveWidth}px` }"
+    class="flex-none h-full min-h-0 relative overflow-hidden glass border-0 border-l border-solid z-8"
+    :class="[
+      resizing ? 'select-none' : 'transition-[width,background-color,border-color,opacity] ease-oc',
+      props.open
+        ? 'bg-sidebar border-l-line opacity-100 duration-240'
+        : 'bg-transparent border-l-transparent opacity-0 pointer-events-none duration-220',
+    ]"
+    :style="{ width: props.open ? `${effectiveWidth}px` : '0px' }"
   >
     <div
+      class="h-full min-h-0 flex flex-col relative"
+      :style="{ width: `${effectiveWidth}px` }"
+    >
+    <div
+      v-if="props.open"
       class="group/resizer absolute top-0 bottom-0 -left-[3px] w-[6px] cursor-col-resize z-20"
       title="拖动调整宽度"
       @pointerdown="onResizeStart"
@@ -1197,5 +1206,6 @@ async function refreshFiles() {
         />
       </div>
     </Modal>
+    </div>
   </aside>
 </template>

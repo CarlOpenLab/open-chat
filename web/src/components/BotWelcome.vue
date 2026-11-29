@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { MenuUnfoldOutlined, PlusOutlined } from "@antdv-next/icons";
+import { MenuUnfoldOutlined } from "@antdv-next/icons";
 import { Icon } from "@iconify/vue";
-import { Button, Tooltip, message } from "antdv-next";
+import { Tooltip, message } from "antdv-next";
 import { computed } from "vue";
 import { describeSchedule } from "../botSchedule";
 import { isMac, openBotChat, openBots, store } from "../store";
+import type { Bot, ConfigSelectOption } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import WindowControls from "./WindowControls.vue";
@@ -13,6 +14,25 @@ const bots = computed(() => store.settings?.bots ?? []);
 
 function agentNameOf(agentId: string): string {
   return store.agents.find((a) => a.id === agentId)?.name || agentId;
+}
+
+function modelLabelOf(b: Bot): string {
+  const raw = b.modelValue || "";
+  if (!raw) return "";
+  const cfg = store.cachedModels[b.agentId];
+  if (cfg?.options?.length) {
+    for (const item of cfg.options) {
+      if ("options" in item && Array.isArray(item.options)) {
+        for (const opt of item.options as ConfigSelectOption[]) {
+          if (opt.value === raw) return opt.name || opt.value;
+        }
+      } else {
+        const opt = item as ConfigSelectOption;
+        if (opt.value === raw) return opt.name || opt.value;
+      }
+    }
+  }
+  return raw;
 }
 
 async function chatWith(botId: string) {
@@ -40,80 +60,136 @@ async function chatWith(botId: string) {
     </header>
 
     <div class="flex-1 min-h-0 overflow-y-auto flex items-center justify-center px-6 pb-12">
-      <div class="max-w-[600px] w-full flex flex-col gap-6 animate-oc-bubble-in">
-        <!-- Hero Header -->
-        <div class="flex items-start justify-between gap-4">
-          <div class="flex items-center gap-3.5 min-w-0">
-            <div class="w-12 h-12 rounded-[14px] bg-surface glass border border-solid border-line-strong shadow-card grid place-items-center text-ink flex-none">
-              <Icon icon="lucide:bot" :width="22" :height="22" />
-            </div>
-            <div class="min-w-0">
-              <h1 class="m-0 text-[20px] font-semibold tracking-[-0.02em] text-ink">AI Bots</h1>
-              <p class="m-0 mt-1 text-[13px] text-ink-2 leading-[1.55]">
-                拥有独立 <code class="px-1.5 py-[1px] rounded bg-hover text-ink font-mono text-[11.5px]">SOUL.md</code> 人设与 <code class="px-1.5 py-[1px] rounded bg-hover text-ink font-mono text-[11.5px]">MEMORY.md</code> 记忆，支持 1v1 对话、定时巡检，也可编排进协作空间。
-              </p>
-            </div>
+      <div class="max-w-[520px] w-full flex flex-col items-center gap-7 -mt-6 animate-oc-bubble-in">
+        <!-- Centered Hero with Stacked Bot Avatar Deck -->
+        <div class="flex flex-col items-center text-center gap-3">
+          <div
+            v-if="bots.length > 0"
+            class="oc-space-avatar-deck cursor-pointer"
+            :class="{ 'is-stacked': bots.length > 1 }"
+            :style="{ '--fan-count': Math.min(bots.length, 5) }"
+            @click="openBots('list')"
+          >
+            <Tooltip
+              v-for="(b, bi) in bots.slice(0, 5)"
+              :key="b.id"
+              :title="b.name"
+              :mouse-enter-delay="0.25"
+            >
+              <div
+                class="oc-space-avatar-card w-[60px] h-[60px] rounded-[16px] border border-solid border-line-strong bg-modal grid place-items-center shadow-card select-none"
+                :style="{ '--fan-index': bi }"
+              >
+                <BotAvatar
+                  :avatar="b.avatar"
+                  :name="b.name"
+                  :size="48"
+                  state="happy"
+                  animated
+                  interactive
+                  :halo="false"
+                />
+              </div>
+            </Tooltip>
+          </div>
+          <div
+            v-else
+            class="w-[60px] h-[60px] rounded-[16px] bg-modal border border-solid border-line-strong shadow-card grid place-items-center text-ink-2"
+          >
+            <Icon icon="lucide:bot" :width="26" :height="26" />
           </div>
 
-          <div class="flex items-center gap-2 flex-none pt-1">
-            <Button type="primary" @click="openBots('create')">
-              <template #icon><PlusOutlined /></template>
-              新建 Bot
-            </Button>
-            <Button v-if="bots.length > 0" @click="openBots('list')">管理</Button>
+          <div class="flex flex-col items-center gap-1">
+            <h1 class="m-0 text-[18px] font-semibold tracking-[-0.02em] text-ink">AI Bots</h1>
+            <p class="m-0 text-[12.5px] text-ink-3">
+              独立人设与长期记忆，点击即可发起一对一对话
+            </p>
+          </div>
+
+          <div class="flex items-center gap-2 mt-1">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 h-[30px] px-3.5 rounded-full border-0 bg-ink-solid text-ink-inv text-[12px] fw-560 cursor-pointer transition-opacity hover:opacity-90"
+              @click="openBots('create')"
+            >
+              <Icon icon="lucide:plus" :width="13" :height="13" />
+              <span>新建 Bot</span>
+            </button>
+            <button
+              v-if="bots.length > 0"
+              type="button"
+              class="inline-flex items-center gap-1.5 h-[30px] px-3 rounded-full border border-solid border-line-strong bg-transparent text-ink-2 text-[12px] fw-520 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
+              @click="openBots('list')"
+            >
+              <Icon icon="lucide:sliders-horizontal" :width="12" :height="12" />
+              <span>管理</span>
+            </button>
           </div>
         </div>
 
-        <!-- Bot Directory Grid -->
-        <div v-if="bots.length > 0" class="flex flex-col gap-2">
-          <div class="text-[11.5px] fw-600 text-ink-3 uppercase tracking-[0.04em] px-1">
-            我的 Bots · {{ bots.length }}
+        <!-- Clean Flat Bot Directory -->
+        <div v-if="bots.length > 0" class="w-full flex flex-col">
+          <div class="flex items-center justify-between px-2.5 pb-2 text-[11px] fw-560 text-ink-3">
+            <span>全部 Bots</span>
+            <span class="font-mono opacity-75">{{ bots.length }}</span>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+
+          <div class="border-0 border-t border-solid border-line/70 flex flex-col py-1">
             <div
               v-for="b in bots"
               :key="b.id"
               role="button"
               tabindex="0"
-              class="group p-3.5 rounded-[12px] bg-surface/85 glass-sm border border-solid border-line shadow-card flex items-start gap-3 cursor-pointer transition-all duration-140 hover:bg-surface hover:border-line-strong"
+              class="group flex items-center gap-3 px-2.5 py-2.5 rounded-[10px] cursor-pointer transition-colors duration-130 hover:bg-hover/70"
               @click="chatWith(b.id)"
               @keydown.enter.prevent="chatWith(b.id)"
             >
-              <div class="w-[42px] h-[42px] rounded-[11px] bg-modal border border-solid border-line grid place-items-center flex-none">
-                <BotAvatar :avatar="b.avatar" :name="b.name" :size="36" state="happy" interactive :halo="false" />
+              <div class="w-[38px] h-[38px] rounded-[11px] bg-modal border border-solid border-line grid place-items-center flex-none">
+                <BotAvatar :avatar="b.avatar" :name="b.name" :size="32" state="happy" interactive :halo="false" />
               </div>
 
               <div class="min-w-0 flex-1">
-                <div class="flex items-center justify-between gap-1.5">
+                <div class="flex items-center gap-2 min-w-0">
                   <span class="text-[13.5px] fw-600 text-ink truncate">{{ b.name }}</span>
-                  <Tooltip title="配置 Bot">
-                    <button
-                      type="button"
-                      class="w-6 h-6 -mr-1 rounded-[6px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-hover hover:text-ink flex-none"
-                      @click.stop="openBots('list', b.id)"
-                    >
-                      <Icon icon="lucide:sliders-horizontal" :width="13" :height="13" />
-                    </button>
-                  </Tooltip>
-                </div>
-
-                <div class="text-[11.5px] text-ink-3 line-clamp-1 mt-0.5">
-                  {{ b.description || "点击立即发起一对一对话" }}
-                </div>
-
-                <div class="flex items-center gap-1.5 mt-2 flex-wrap">
-                  <span class="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-[5px] bg-hover text-[10.5px] text-ink-2">
-                    <ProviderIcon :id="b.agentId" :name="agentNameOf(b.agentId)" :size="11" />
-                    <span>{{ agentNameOf(b.agentId) }}</span>
-                  </span>
                   <span
                     v-if="b.enabled && b.schedule"
-                    class="inline-flex items-center gap-1 px-1.5 h-[18px] rounded-[5px] bg-ok-soft text-ok text-[10.5px] fw-530"
+                    class="inline-flex items-center gap-1 px-1.5 h-[17px] rounded-[4px] bg-ok-soft text-ok text-[10px] fw-530 flex-none"
                   >
-                    <Icon icon="lucide:clock" :width="10" :height="10" />
+                    <Icon icon="lucide:clock" :width="9.5" :height="9.5" />
                     <span>{{ describeSchedule(b.schedule) }}</span>
                   </span>
                 </div>
+
+                <div class="flex items-center gap-1.5 mt-0.5 text-[11.5px] text-ink-3 min-w-0">
+                  <ProviderIcon :id="b.agentId" :name="agentNameOf(b.agentId)" :size="12" class="flex-none opacity-85" />
+                  <span class="text-ink-2 flex-none">{{ agentNameOf(b.agentId) }}</span>
+                  <template v-if="modelLabelOf(b)">
+                    <span class="opacity-45 flex-none">·</span>
+                    <span class="font-mono text-[11px] text-ink-3 flex-none">{{ modelLabelOf(b) }}</span>
+                  </template>
+                  <template v-if="b.description">
+                    <span class="opacity-45 flex-none">·</span>
+                    <span class="truncate">{{ b.description }}</span>
+                  </template>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1 flex-none">
+                <Tooltip title="编辑配置" :mouse-enter-delay="0.3">
+                  <button
+                    type="button"
+                    class="w-7 h-7 rounded-[7px] border-0 p-0 bg-transparent text-ink-3 inline-grid place-items-center cursor-pointer opacity-0 group-hover:opacity-100 transition-opacity hover:bg-active hover:text-ink"
+                    @click.stop="openBots('list', b.id)"
+                  >
+                    <Icon icon="lucide:sliders-horizontal" :width="13" :height="13" />
+                  </button>
+                </Tooltip>
+                <Icon
+                  icon="lucide:chevron-right"
+                  :width="14"
+                  :height="14"
+                  class="text-ink-3/50 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-ink-2"
+                />
               </div>
             </div>
           </div>

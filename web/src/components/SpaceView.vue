@@ -23,20 +23,15 @@ import {
   activeSpaceSession,
   activeSpaceTranscript,
   archiveSpace,
-  archiveSpaceSession,
   botById,
   cancelSpaceBot,
   cancelSpaceSession,
   deleteSpace,
-  deleteSpaceSession,
   isMac,
-  newSpaceSession,
   openSpaceDialog,
   pinSpace,
-  renameSpaceSession,
   respondSpace,
   selectSpace,
-  selectSpaceSession,
   sendSpace,
   store,
 } from "../store";
@@ -82,123 +77,6 @@ const draft = computed({
   },
 });
 
-// ------------------------------------------------------------ 会话（频道话题）管理
-
-const renameOpen = ref(false);
-const renameValue = ref("");
-const renameBusy = ref(false);
-const archiveSessionOpen = ref(false);
-const deleteSessionOpen = ref(false);
-const sessionActionBusy = ref(false);
-
-const activeSessions = computed(() => (space.value.sessions ?? []).filter((s) => !s.archived));
-
-const sessionMenu = computed(() => ({
-  items: [
-    ...activeSessions.value.map((s) => ({
-      key: s.id,
-      label: s.id === sessionId.value ? `● # ${s.name}` : `# ${s.name}`,
-    })),
-    { type: "divider" as const },
-    { key: "__new", label: "新建会话" },
-    { key: "__rename", label: "重命名当前会话", disabled: !session.value },
-    {
-      key: "__archive",
-      label: session.value?.archived ? "恢复当前会话" : "归档当前会话",
-      disabled: !session.value || (!session.value.archived && activeSessions.value.length <= 1),
-    },
-    { key: "__delete", label: "删除当前会话", danger: true, disabled: (space.value.sessions?.length ?? 0) <= 1 },
-  ],
-  onClick: ({ key }: { key: string }) => {
-    if (key === "__new") {
-      void newSpaceSession(space.value.id).then(() => message.success("已新建会话"));
-    } else if (key === "__rename") {
-      renameValue.value = session.value?.name ?? "";
-      renameOpen.value = true;
-    } else if (key === "__archive") {
-      if (!session.value) return;
-      if (session.value.archived) {
-        void confirmArchiveSession();
-      } else if (activeSessions.value.length <= 1) {
-        message.warning("空间至少保留一个活跃会话");
-      } else {
-        archiveSessionOpen.value = true;
-      }
-    } else if (key === "__delete") {
-      if ((space.value.sessions?.length ?? 0) <= 1) {
-        message.warning("空间至少保留一个会话");
-      } else {
-        deleteSessionOpen.value = true;
-      }
-    } else if (key !== sessionId.value) {
-      void selectSpaceSessionById(key);
-    }
-  },
-}));
-
-async function selectSpaceSessionById(sid: string) {
-  try {
-    await selectSpaceSession(space.value.id, sid);
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
-  }
-}
-
-async function submitRename() {
-  const name = renameValue.value.trim();
-  if (!name || !session.value || renameBusy.value) return;
-  renameBusy.value = true;
-  try {
-    await renameSpaceSession(space.value.id, session.value.id, name);
-    renameOpen.value = false;
-    message.success("已重命名会话");
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
-  } finally {
-    renameBusy.value = false;
-  }
-}
-
-async function confirmArchiveSession() {
-  const cur = session.value;
-  if (!cur || sessionActionBusy.value) return;
-  const nextArchived = !cur.archived;
-  if (nextArchived && activeSessions.value.length <= 1) {
-    archiveSessionOpen.value = false;
-    message.warning("空间至少保留一个活跃会话");
-    return;
-  }
-  sessionActionBusy.value = true;
-  try {
-    await archiveSpaceSession(space.value.id, cur.id, nextArchived);
-    archiveSessionOpen.value = false;
-    message.success(nextArchived ? "已归档会话" : "已恢复会话");
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
-  } finally {
-    sessionActionBusy.value = false;
-  }
-}
-
-async function confirmDeleteSession() {
-  const sid = sessionId.value;
-  if (!sid || sessionActionBusy.value) return;
-  if ((space.value.sessions?.length ?? 0) <= 1) {
-    deleteSessionOpen.value = false;
-    message.warning("空间至少保留一个会话");
-    return;
-  }
-  sessionActionBusy.value = true;
-  try {
-    await deleteSpaceSession(space.value.id, sid);
-    deleteSessionOpen.value = false;
-    message.success("已删除会话");
-  } catch (e) {
-    message.error(e instanceof Error ? e.message : String(e));
-  } finally {
-    sessionActionBusy.value = false;
-  }
-}
 
 
 // Stable Sender props & IME composition guard
@@ -920,20 +798,7 @@ async function confirmDelete() {
               <span class="truncate">{{ space.name }}</span>
             </button>
 
-            <span class="text-ink-3/50 text-[12px] flex-none select-none">/</span>
 
-            <!-- Session Switcher -->
-            <Dropdown :menu="sessionMenu" :trigger="['click']" placement="bottomLeft">
-              <button
-                type="button"
-                class="inline-flex items-center gap-1 h-[24px] px-2 rounded-[6px] border border-solid border-transparent bg-hover/70 text-[12px] fw-530 text-ink-2 max-w-[220px] min-w-0 flex-[0_1_auto] cursor-pointer transition-colors hover:bg-hover hover:border-line hover:text-ink no-drag"
-                title="切换 / 管理会话"
-              >
-                <span class="truncate">{{ session?.name || "默认会话" }}</span>
-                <span v-if="session?.archived" class="px-1 py-[1px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600 flex-none leading-none">已归档</span>
-                <Icon icon="lucide:chevron-down" :width="11" :height="11" class="flex-none opacity-65" />
-              </button>
-            </Dropdown>
 
             <!-- Topic Description -->
             <span
@@ -1604,58 +1469,6 @@ async function confirmDelete() {
       </p>
     </Modal>
 
-    <Modal
-      :open="renameOpen"
-      title="重命名会话"
-      :width="380"
-      centered
-      ok-text="确定"
-      cancel-text="取消"
-      :confirm-loading="renameBusy"
-      @ok="submitRename"
-      @cancel="renameOpen = false"
-    >
-      <input
-        v-model="renameValue"
-        type="text"
-        class="w-full mt-1 border border-solid border-line rounded-[8px] bg-surface text-ink text-[13px] px-[10px] py-[7px] outline-none focus:border-ink-solid"
-        placeholder="输入会话名称"
-        @keydown.enter="submitRename"
-      />
-    </Modal>
-
-    <Modal
-      :open="archiveSessionOpen"
-      title="归档当前会话？"
-      :width="380"
-      centered
-      ok-text="归档"
-      cancel-text="取消"
-      :confirm-loading="sessionActionBusy"
-      @ok="confirmArchiveSession"
-      @cancel="archiveSessionOpen = false"
-    >
-      <p class="m-0 text-[13px] text-ink-2">
-        归档后「{{ session?.name }}」将从活跃列表隐藏，可随时在侧栏「已归档」中查看或恢复。
-      </p>
-    </Modal>
-
-    <Modal
-      :open="deleteSessionOpen"
-      title="删除当前会话？"
-      :width="380"
-      centered
-      ok-text="删除"
-      cancel-text="取消"
-      :ok-button-props="{ danger: true }"
-      :confirm-loading="sessionActionBusy"
-      @ok="confirmDeleteSession"
-      @cancel="deleteSessionOpen = false"
-    >
-      <p class="m-0 text-[13px] text-ink-2">
-        将删除会话「{{ session?.name }}」及其全部聊天记录，空间成员与共享记忆（MEMORY.md）不受影响。
-      </p>
-    </Modal>
   </div>
 </template>
 
