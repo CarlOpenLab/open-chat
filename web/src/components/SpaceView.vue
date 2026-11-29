@@ -1378,30 +1378,37 @@ async function confirmDelete() {
             </div>
           </div>
 
-          <!-- Slack-style Live Typing / Working Strip -->
+          <!-- Live Running Bots Stacked Avatar Strip -->
           <div
             v-if="runningMembers.length > 0"
-            class="mb-1.5 px-2.5 py-1 flex items-center justify-between gap-2 text-[11.5px] text-ink-2"
+            class="mb-1.5 px-2 py-0.5 flex items-center gap-2 text-[11.5px] text-ink-3 select-none"
           >
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="inline-flex items-center gap-[3px] flex-none">
-                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite]" />
-                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.15s]" />
-                <i class="w-[4.5px] h-[4.5px] rounded-full bg-ok animate-[oc-pulse_1.2s_ease-in-out_infinite] [animation-delay:0.3s]" />
-              </span>
-              <span class="truncate">
-                <span class="fw-580 text-ink">{{ runningMembers.map((m) => m.botName).join("、") }}</span>
-                正在协作处理中…
+            <div class="flex items-center -space-x-[6px] flex-none">
+              <Tooltip
+                v-for="m in runningMembers.slice(0, 5)"
+                :key="m.botId"
+                :title="m.botName"
+                :mouse-enter-delay="0.2"
+              >
+                <span class="w-[22px] h-[22px] rounded-full bg-modal border border-solid border-line-strong shadow-card grid place-items-center overflow-hidden">
+                  <BotAvatar
+                    :avatar="botAvatarOf(m.botId)"
+                    :name="m.botName"
+                    :size="18"
+                    state="working"
+                    animated
+                    :halo="false"
+                  />
+                </span>
+              </Tooltip>
+              <span
+                v-if="runningMembers.length > 5"
+                class="w-[22px] h-[22px] rounded-full bg-modal border border-solid border-line-strong text-[9.5px] font-mono text-ink-2 grid place-items-center shadow-card"
+              >
+                +{{ runningMembers.length - 5 }}
               </span>
             </div>
-            <button
-              type="button"
-              class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border border-solid border-err/30 bg-err-soft text-err text-[11px] fw-560 cursor-pointer flex-none transition-opacity hover:opacity-85"
-              @click="onStopAll"
-            >
-              <Icon icon="lucide:square" :width="8.5" :height="8.5" />
-              <span>停止全部</span>
-            </button>
+            <span class="shimmer-text">正在执行中…</span>
           </div>
 
           <!-- @ Mention Autocomplete Popup (solid opaque surface) -->
