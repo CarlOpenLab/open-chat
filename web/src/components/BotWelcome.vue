@@ -11,6 +11,12 @@ import WindowControls from "./WindowControls.vue";
 
 const bots = computed(() => store.settings?.bots ?? []);
 
+const HERO_MASCOTS = [
+  { key: "capsule", avatar: "aora:c=dot&f=capsule", name: "胶囊眼" },
+  { key: "cute", avatar: "aora:c=dot&f=cute", name: "可爱豆眼" },
+  { key: "bigmouth", avatar: "aora:c=dot&f=bigmouth", name: "大嘴" },
+] as const;
+
 function agentNameOf(agentId: string): string {
   return store.agents.find((a) => a.id === agentId)?.name || agentId;
 }
@@ -60,42 +66,29 @@ async function chatWith(botId: string) {
 
     <div class="flex-1 min-h-0 overflow-y-auto flex items-center justify-center px-6 pb-12">
       <div class="max-w-[520px] w-full flex flex-col items-center gap-7 -mt-6 animate-oc-bubble-in">
-        <!-- Centered Hero with Stacked Bot Avatar Deck -->
+        <!-- Centered Hero with Fixed Dot Mascot Deck -->
         <div class="flex flex-col items-center text-center gap-3">
           <div
-            v-if="bots.length > 0"
-            class="oc-space-avatar-deck cursor-pointer"
-            :class="{ 'is-stacked': bots.length > 1 }"
-            :style="{ '--fan-count': Math.min(bots.length, 5) }"
-            @click="openBots('list')"
+            class="oc-space-avatar-deck is-stacked cursor-pointer"
+            :style="{ '--fan-count': HERO_MASCOTS.length }"
+            @click="openBots(bots.length > 0 ? 'list' : 'create')"
           >
-            <Tooltip
-              v-for="(b, bi) in bots.slice(0, 5)"
-              :key="b.id"
-              :title="b.name"
-              :mouse-enter-delay="0.25"
+            <div
+              v-for="(m, mi) in HERO_MASCOTS"
+              :key="m.key"
+              class="oc-space-avatar-card w-[60px] h-[60px] rounded-[16px] border border-solid border-line-strong bg-modal grid place-items-center shadow-card select-none"
+              :style="{ '--fan-index': mi }"
             >
-              <div
-                class="oc-space-avatar-card w-[60px] h-[60px] rounded-[16px] border border-solid border-line-strong bg-modal grid place-items-center shadow-card select-none"
-                :style="{ '--fan-index': bi }"
-              >
-                <BotAvatar
-                  :avatar="b.avatar"
-                  :name="b.name"
-                  :size="48"
-                  state="happy"
-                  animated
-                  interactive
-                  :halo="false"
-                />
-              </div>
-            </Tooltip>
-          </div>
-          <div
-            v-else
-            class="w-[60px] h-[60px] rounded-[16px] bg-modal border border-solid border-line-strong shadow-card grid place-items-center text-ink-2"
-          >
-            <Icon icon="lucide:bot" :width="26" :height="26" />
+              <BotAvatar
+                :avatar="m.avatar"
+                :name="m.name"
+                :size="48"
+                state="idle"
+                animated
+                interactive
+                :halo="false"
+              />
+            </div>
           </div>
 
           <div class="flex flex-col items-center gap-1">

@@ -567,7 +567,6 @@ function onPush(p: Push) {
       if (store.activeSpaceId === p.spaceId) {
         store.activeSpaceId = null;
         store.activeSpaceSessionId = null;
-        localStorage.removeItem("oc.activeSpace");
       }
       return;
     }
@@ -641,10 +640,10 @@ export async function init() {
   try {
     await reload();
     await migrateLegacyArchives();
-    const last = localStorage.getItem("oc.active");
-    if (last && store.metas[last]) await select(last);
-    const lastSpace = localStorage.getItem("oc.activeSpace");
-    if (lastSpace && store.spaces[lastSpace]) await selectSpace(lastSpace, false);
+    if (store.navMode === "chat") {
+      const last = localStorage.getItem("oc.active");
+      if (last && store.metas[last] && !store.metas[last].botId) await select(last);
+    }
     store.ready = true;
     // The agent catalog arrives with the sidecar; probe again once it's warm.
     if (store.agents.length === 0) setTimeout(() => void refreshAgents(), 1500);
@@ -729,7 +728,6 @@ async function load(id: string) {
 // --------------------------------------------------------------- actions
 
 let lastChatId: string | null = localStorage.getItem("oc.activeChat") || null;
-let lastBotConvId: string | null = localStorage.getItem("oc.activeBotConv") || null;
 
 export async function select(id: string | null) {
   store.activeId = id;
@@ -743,8 +741,6 @@ export async function select(id: string | null) {
   const m = id ? store.metas[id] : null;
   if (m) {
     if (m.botId) {
-      lastBotConvId = m.id;
-      localStorage.setItem("oc.activeBotConv", m.id);
       if (store.navMode !== "bot") store.navMode = "bot";
     } else {
       lastChatId = m.id;
@@ -1054,13 +1050,7 @@ export async function openBotChat(botId: string) {
 export function setNavMode(mode: NavMode) {
   store.navMode = mode;
   if (mode === "space") {
-    if (store.activeSpaceSessionId && store.spaceOutcome[store.activeSpaceSessionId] === "unseen") {
-      store.spaceOutcome[store.activeSpaceSessionId] = "done";
-    }
-    if (!store.activeSpaceId) {
-      const first = sortedSpaces.value.find((s) => !s.archived);
-      if (first) void selectSpace(first.id, false);
-    }
+    void selectSpace(null, false);
     return;
   }
   const cur = store.activeId ? store.metas[store.activeId] : null;
@@ -1073,16 +1063,7 @@ export function setNavMode(mode: NavMode) {
       void select(target);
     }
   } else if (mode === "bot") {
-    if (!cur || !cur.botId) {
-      const target =
-        lastBotConvId &&
-        store.metas[lastBotConvId] &&
-        Boolean(store.metas[lastBotConvId].botId) &&
-        !store.metas[lastBotConvId].archived
-          ? lastBotConvId
-          : null;
-      void select(target);
-    }
+    void select(null);
   }
 }
 
@@ -1121,11 +1102,9 @@ export async function selectSpace(id: string | null, switchMode = true) {
   if (switchMode && id) store.navMode = "space";
   store.activeSpaceId = id;
   if (id) {
-    localStorage.setItem("oc.activeSpace", id);
     const sid = store.spaces[id]?.activeSessionId ?? "";
     if (sid && store.spaceOutcome[sid] === "unseen") store.spaceOutcome[sid] = "done";
   } else {
-    localStorage.removeItem("oc.activeSpace");
     store.activeSpaceSessionId = null;
   }
   if (id) {
