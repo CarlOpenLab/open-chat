@@ -994,9 +994,9 @@ const showArchivedSpaces = ref(false);
 const spaceToDelete = ref<Space | null>(null);
 
 const navTabs: { mode: NavMode; icon: string; label: string }[] = [
-  { mode: "chat", icon: "lucide:message-circle-more", label: "普通对话" },
-  { mode: "bot", icon: "lucide:bot", label: "AI Bot" },
-  { mode: "space", icon: "lucide:orbit", label: "协作空间" },
+  { mode: "chat", icon: "lucide:message-square-text", label: "普通对话" },
+  { mode: "bot", icon: "lucide:sparkles", label: "AI Bot" },
+  { mode: "space", icon: "lucide:users-round", label: "协作空间" },
 ];
 
 // Aggregated cross-mode badges for top mode switcher icons
@@ -1576,7 +1576,7 @@ async function confirmDeleteSpaceSession() {
             class="flex-1 h-[34px] flex items-center gap-2 px-[10px] rounded-[9px] border border-solid border-transparent bg-[color-mix(in_srgb,var(--ink)_4.5%,transparent)] text-ink text-[13px] fw-530 whitespace-nowrap cursor-pointer transition-all duration-140 ease-oc hover:bg-surface hover:border-line active:scale-[0.99]"
             @click="openBots('create')"
           >
-            <Icon icon="lucide:bot" :width="14.5" :height="14.5" class="text-ink-2 flex-none" />
+            <Icon icon="lucide:sparkles" :width="14.5" :height="14.5" class="text-ink-2 flex-none" />
             <span>新建 Bot</span>
             <Icon icon="lucide:plus" :width="13" :height="13" class="ml-auto text-ink-3" />
           </button>
@@ -1751,7 +1751,7 @@ async function confirmDeleteSpaceSession() {
         </div>
 
         <div v-else class="flex flex-col items-center justify-center gap-2 py-12 px-[14px] text-center">
-          <Icon icon="lucide:bot" :width="22" :height="22" class="text-ink-3 opacity-50" />
+          <Icon icon="lucide:sparkles" :width="22" :height="22" class="text-ink-3 opacity-50" />
           <div class="text-[12.5px] text-ink-3">
             {{ botSearch ? "没有匹配的 Bot" : "还没有创建任何 Bot" }}
           </div>
@@ -1781,7 +1781,7 @@ async function confirmDeleteSpaceSession() {
           class="w-full h-[34px] flex items-center gap-2 px-[10px] rounded-[9px] border border-solid border-transparent bg-[color-mix(in_srgb,var(--ink)_4.5%,transparent)] text-ink text-[13px] fw-530 whitespace-nowrap cursor-pointer transition-all duration-140 ease-oc hover:bg-surface hover:border-line active:scale-[0.99]"
           @click="openSpaceDialog(null)"
         >
-          <Icon icon="lucide:orbit" :width="14.5" :height="14.5" class="text-ink-2 flex-none" />
+          <Icon icon="lucide:users-round" :width="14.5" :height="14.5" class="text-ink-2 flex-none" />
           <span>新建协作空间</span>
           <Icon icon="lucide:plus" :width="13" :height="13" class="ml-auto text-ink-3" />
         </button>
@@ -2091,7 +2091,7 @@ async function confirmDeleteSpaceSession() {
         </div>
 
         <div v-else class="flex flex-col items-center justify-center gap-2 py-12 px-[14px] text-center">
-          <Icon icon="lucide:orbit" :width="22" :height="22" class="text-ink-3 opacity-50" />
+          <Icon icon="lucide:users-round" :width="22" :height="22" class="text-ink-3 opacity-50" />
           <div class="text-[12.5px] text-ink-3">
             {{ spaceSearch ? "没有匹配的协作空间" : showArchivedSpaces ? "还没有归档的协作空间" : "还没有协作空间" }}
           </div>

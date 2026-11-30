@@ -17,6 +17,9 @@ import type {
   Bootstrap,
   ConfigOption,
   LiveState,
+  MeshClientStatus,
+  MeshNodeInfo,
+  MeshPendingPermission,
   Meta,
   Push,
   Settings,
@@ -120,6 +123,10 @@ export const store = reactive({
   agentUpdateProgressById: {} as Record<string, AgentUpdateProgress>,
   /** Live preview override while editing theme settings before saving. */
   themePreview: null as { theme?: Settings["theme"]; themeBackground?: "acrylic" | "solid" } | null,
+  /** Multi-machine mesh relay status, online peers, and pending remote approvals. */
+  meshStatus: null as MeshClientStatus | null,
+  meshNodes: [] as MeshNodeInfo[],
+  meshPendingPerms: [] as MeshPendingPermission[],
 });
 
 function captureModels(agentId: string | undefined, configOptions: ConfigOption[] | undefined) {
@@ -570,7 +577,26 @@ function onPush(p: Push) {
       }
       return;
     }
+    case "mesh_nodes":
+      store.meshNodes = p.meshNodes ?? [];
+      return;
+    case "mesh_status":
+      store.meshStatus = p.meshStatus;
+      return;
+    case "mesh_perm_req":
+      if (p.meshPermReq) {
+        store.meshPendingPerms = [
+          ...store.meshPendingPerms.filter((x) => x.requestId !== p.meshPermReq.requestId),
+          p.meshPermReq,
+        ];
+      }
+      return;
   }
+}
+
+export async function respondMeshPermission(requestId: string, optionId: string) {
+  await api.meshRespondPermission(requestId, optionId);
+  store.meshPendingPerms = store.meshPendingPerms.filter((x) => x.requestId !== requestId);
 }
 
 async function reload() {
@@ -578,6 +604,8 @@ async function reload() {
   store.boot = boot;
   store.settings = boot.settings;
   store.agents = boot.agents ?? [];
+  store.meshStatus = boot.meshStatus ?? null;
+  store.meshNodes = boot.meshNodes ?? [];
   const metas: Record<string, Meta> = {};
   for (const m of boot.conversations ?? []) metas[m.id] = m;
   store.metas = metas;

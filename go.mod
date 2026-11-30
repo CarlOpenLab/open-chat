@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/aymanbagabas/go-pty v0.2.3
+	github.com/coder/websocket v1.8.15
 	github.com/egoist/mygo v0.10.0
 )
 

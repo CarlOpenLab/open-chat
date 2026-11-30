@@ -15,6 +15,10 @@ import type {
   DirListing,
   GitInfo,
   LiveState,
+  MeshClientStatus,
+  MeshDelegateTaskInput,
+  MeshNodeInfo,
+  MeshTaskStatusResult,
   Meta,
   Push,
   Settings,
@@ -128,6 +132,13 @@ export const api = {
   termWrite: (id: string, data: string) => call<void>("TermWrite", id, data),
   termResize: (id: string, cols: number, rows: number) => call<void>("TermResize", id, cols, rows),
   termClose: (id: string) => call<void>("TermClose", id),
+  meshStatus: () => call<MeshClientStatus>("MeshStatus"),
+  meshNodes: () => call<MeshNodeInfo[]>("MeshNodes"),
+  meshCallRPC: (nodeId: string, method: string, args: unknown[] = []) => call<unknown>("MeshCallRPC", nodeId, method, args),
+  meshDelegateTask: (input: MeshDelegateTaskInput) => call<MeshTaskStatusResult>("MeshDelegateTask", input),
+  meshGetTaskStatus: (nodeId: string, taskId: string) => call<MeshTaskStatusResult>("MeshGetTaskStatus", nodeId, taskId),
+  meshCancelTask: (nodeId: string, taskId: string) => call<void>("MeshCancelTask", nodeId, taskId),
+  meshRespondPermission: (requestId: string, optionId: string) => call<void>("MeshRespondPermission", requestId, optionId),
 };
 
 /** Subscribes to the host's pushes. `onReconnect` runs after a dropped stream comes back. */

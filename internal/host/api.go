@@ -50,6 +50,8 @@ func (a *API) Bootstrap() Bootstrap {
 		Agents:        agents,
 		Conversations: metas,
 		Spaces:        spaces,
+		MeshStatus:    h.meshStatus(),
+		MeshNodes:     h.meshNodes(),
 		NodeVersion:   nodeVersion,
 		NodeError:     nodeErr,
 	}
@@ -420,6 +422,7 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 		return Settings{}, err
 	}
 	s.Bots = bots
+	s.Mesh = s.Mesh.normalize()
 	h.settingsMu.Lock()
 	h.settings = s
 	h.settingsMu.Unlock()
@@ -429,6 +432,7 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 	for _, b := range s.Bots {
 		_, _ = h.ensureBotFiles(b.ID)
 	}
+	h.reconfigureMesh(s.Mesh)
 	h.syncAllSpaceRosters()
 	h.scMu.Lock()
 	sc := h.sc
@@ -778,4 +782,39 @@ func (a *API) TermResize(id string, cols, rows int) error {
 // TermClose terminates a terminal session and releases its PTY.
 func (a *API) TermClose(id string) error {
 	return a.h.termClose(id)
+}
+
+// MeshStatus returns the local node's relay connection health.
+func (a *API) MeshStatus() MeshClientStatus {
+	return a.h.meshStatus()
+}
+
+// MeshNodes returns all known nodes in the mesh cluster.
+func (a *API) MeshNodes() []MeshNodeInfo {
+	return a.h.meshNodes()
+}
+
+// MeshCallRPC forwards a Host API call to a remote node via the cc-admin relay.
+func (a *API) MeshCallRPC(ctx context.Context, nodeID, method string, args []any) (any, error) {
+	return a.h.meshCallRPC(context.WithoutCancel(ctx), nodeID, method, args)
+}
+
+// MeshDelegateTask starts a cross-machine ACP task on a remote node.
+func (a *API) MeshDelegateTask(ctx context.Context, in MeshDelegateTaskInput) (MeshTaskStatusResult, error) {
+	return a.h.meshDelegateTask(context.WithoutCancel(ctx), in)
+}
+
+// MeshGetTaskStatus queries an async cross-machine task's progress and output.
+func (a *API) MeshGetTaskStatus(ctx context.Context, nodeID, taskID string) (MeshTaskStatusResult, error) {
+	return a.h.meshGetTaskStatus(context.WithoutCancel(ctx), nodeID, taskID)
+}
+
+// MeshCancelTask cancels a running cross-machine task on target node.
+func (a *API) MeshCancelTask(ctx context.Context, nodeID, taskID string) error {
+	return a.h.meshCancelTask(context.WithoutCancel(ctx), nodeID, taskID)
+}
+
+// MeshRespondPermission sends an Allow/Deny response for a remote permission request.
+func (a *API) MeshRespondPermission(ctx context.Context, requestID, optionID string) error {
+	return a.h.respondMeshPermission(context.WithoutCancel(ctx), requestID, optionID)
 }

@@ -133,7 +133,7 @@ async function enterSpace(spaceId: string) {
               class="inline-flex items-center gap-1.5 h-[30px] px-3 rounded-full border border-solid border-line-strong bg-transparent text-ink-2 text-[12px] fw-520 cursor-pointer transition-colors hover:bg-hover hover:text-ink"
               @click="openBots('create')"
             >
-              <Icon icon="lucide:bot" :width="12.5" :height="12.5" />
+              <Icon icon="lucide:sparkles" :width="12.5" :height="12.5" />
               <span>先建 Bot</span>
             </button>
           </div>
@@ -159,7 +159,7 @@ async function enterSpace(spaceId: string) {
               <!-- Group Avatar Mosaic (matches 38x38 rounded-[11px] geometry of BotWelcome) -->
               <div class="w-[38px] h-[38px] rounded-[11px] bg-modal border border-solid border-line grid place-items-center flex-none overflow-hidden">
                 <template v-if="spaceMembersOf(sp).length === 0">
-                  <Icon icon="lucide:orbit" :width="17" :height="17" class="text-ink-2" />
+                  <Icon icon="lucide:users-round" :width="17" :height="17" class="text-ink-2" />
                 </template>
                 <template v-else-if="spaceMembersOf(sp).length === 1">
                   <BotAvatar

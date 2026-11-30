@@ -76,6 +76,12 @@ func (h *Host) resolveSpaceActor(sp Space, actorID string) (bot Bot, isLead bool
 			Enabled:       true,
 		}, true, true, true
 	}
+	if isRemoteMeshBotID(actorID) {
+		if rb, _, rok := h.resolveRemoteMeshBot(actorID); rok {
+			return rb, false, false, true
+		}
+		return Bot{}, false, false, false
+	}
 	b, found := h.botByID(actorID)
 	if !found {
 		return Bot{}, false, false, false
@@ -1004,6 +1010,20 @@ func (h *Host) renderSpaceRoster(sp Space) string {
 		}
 		b.WriteString(line + "\n")
 	}
+	if remoteNodes := h.meshRemoteOnlineNodes(); len(remoteNodes) > 0 {
+		b.WriteString(fmt.Sprintf("\n## 远程节点 Bot（在线 Mesh 节点，共 %d 台）\n", len(remoteNodes)))
+		for _, n := range remoteNodes {
+			rname := strings.TrimSpace(n.NodeName)
+			if rname == "" {
+				rname = n.NodeID
+			}
+			line := fmt.Sprintf("- **%s** (`@%s`, `id: %s`) · 远程节点 (%s/%s)", rname, n.NodeID, remoteMeshBotID(n.NodeID), n.OS, n.Arch)
+			if len(n.Tags) > 0 {
+				line += fmt.Sprintf(" · tags: %s", strings.Join(n.Tags, ", "))
+			}
+			b.WriteString(line + "\n")
+		}
+	}
 	return b.String()
 }
 
@@ -1496,6 +1516,12 @@ func (h *Host) healSpaceTranscript(spaceID, sessionID string) {
 }
 
 func (h *Host) botDisplayName(botID string) string {
+	if isRemoteMeshBotID(botID) {
+		if rb, _, ok := h.resolveRemoteMeshBot(botID); ok && strings.TrimSpace(rb.Name) != "" {
+			return rb.Name
+		}
+		return remoteNodeIDFromBotID(botID)
+	}
 	if b, ok := h.botByID(botID); ok && strings.TrimSpace(b.Name) != "" {
 		return b.Name
 	}
@@ -1609,6 +1635,30 @@ func (h *Host) spaceMembersLive(sp Space, sessionID string) []SpaceMemberLive {
 			Status:    "idle",
 		}
 		appendSessionState(&item, botID)
+		out = append(out, item)
+	}
+	for _, n := range h.meshRemoteOnlineNodes() {
+		rBotID := remoteMeshBotID(n.NodeID)
+		rName := strings.TrimSpace(n.NodeName)
+		if rName == "" {
+			rName = n.NodeID
+		}
+		agentID := ""
+		for _, a := range n.Agents {
+			if a.Available {
+				agentID = a.ID
+				break
+			}
+		}
+		item := SpaceMemberLive{
+			BotID:        rBotID,
+			BotName:      rName,
+			AgentID:      agentID,
+			AgentName:    fmt.Sprintf("远程节点 · %s", n.NodeID),
+			RemoteNodeID: n.NodeID,
+			Status:       "ready",
+		}
+		appendSessionState(&item, rBotID)
 		out = append(out, item)
 	}
 	h.spaceMu.Unlock()
@@ -1799,8 +1849,12 @@ func parseSpaceDispatches(text string, sp Space, bots []Bot) ([]spaceDispatchIte
 	}
 	byName := map[string]string{}
 	for _, b := range bots {
-		if memberSet[b.ID] {
+		if memberSet[b.ID] || isRemoteMeshBotID(b.ID) {
+			memberSet[b.ID] = true
 			byName[strings.ToLower(strings.TrimSpace(b.Name))] = b.ID
+			if isRemoteMeshBotID(b.ID) {
+				byName[strings.ToLower(remoteNodeIDFromBotID(b.ID))] = b.ID
+			}
 		}
 	}
 
@@ -2319,6 +2373,13 @@ func (h *Host) sendSpaceMessage(ctx context.Context, spaceID, sessionID string, 
 			mentionables = append(mentionables, b)
 		}
 	}
+	for _, n := range h.meshRemoteOnlineNodes() {
+		rBotID := remoteMeshBotID(n.NodeID)
+		mentionables = append(mentionables, Bot{ID: rBotID, Name: n.NodeID})
+		if rn := strings.TrimSpace(n.NodeName); rn != "" && !strings.EqualFold(rn, n.NodeID) {
+			mentionables = append(mentionables, Bot{ID: rBotID, Name: rn})
+		}
+	}
 	mentions := parseSpaceMentions(text, mentionables)
 
 	userEv := Event{
@@ -2390,6 +2451,10 @@ func (h *Host) invokeSpaceBot(
 	}
 	if runID == "" {
 		runID = "run-" + newID()
+	}
+	if isRemoteMeshBotID(botID) {
+		h.invokeRemoteSpaceNode(ctx, sp, sessionID, botID, runID, source, instruction, hop, batchID, dispatchedBy)
+		return
 	}
 	runKey := spaceRunKey(spaceID, sessionID)
 	bot, isLead, isDedicatedLeader, ok := h.resolveSpaceActor(sp, botID)
@@ -2889,7 +2954,13 @@ func (h *Host) finishSpaceRun(spaceID, sessionID, botID string, turnEnd Event) {
 		if !ok {
 			return
 		}
-		dispatches, diag := parseSpaceDispatches(rawOutput, sp, h.getSettings().Bots)
+		dispatchBots := append([]Bot(nil), h.getSettings().Bots...)
+		for _, n := range h.meshRemoteOnlineNodes() {
+			if rb, _, rok := h.resolveRemoteMeshBot(remoteMeshBotID(n.NodeID)); rok {
+				dispatchBots = append(dispatchBots, rb)
+			}
+		}
+		dispatches, diag := parseSpaceDispatches(rawOutput, sp, dispatchBots)
 		for _, name := range diag.invalidTargets {
 			h.emitSpace(runKey, Event{
 				"type":  "notice",
@@ -3222,14 +3293,21 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 	}
 	h.spaceMu.Unlock()
 
-	if len(runningBots) == 0 {
+	h.cancelRemoteSpaceBots(spaceID, sessionID, "")
+	var localBots []string
+	for _, botID := range runningBots {
+		if !isRemoteMeshBotID(botID) {
+			localBots = append(localBots, botID)
+		}
+	}
+	if len(localBots) == 0 {
 		return nil
 	}
 	sc, err := h.sidecar()
 	if err != nil {
 		return err
 	}
-	for _, botID := range runningBots {
+	for _, botID := range localBots {
 		_ = sc.call(ctx, "cancel", map[string]any{"key": spaceSessionKey(spaceID, sessionID, botID)}, nil)
 	}
 	return nil
@@ -3238,6 +3316,10 @@ func (h *Host) cancelSpaceSession(ctx context.Context, spaceID, sessionID string
 func (h *Host) cancelSpaceBot(ctx context.Context, spaceID, sessionID, botID string) error {
 	// Stopping a member also drops whatever is queued behind the current run.
 	h.failSpaceQueue(spaceID, sessionID, botID, "已手动停止")
+	if isRemoteMeshBotID(botID) {
+		h.cancelRemoteSpaceBots(spaceID, sessionID, botID)
+		return nil
+	}
 	sc, err := h.sidecar()
 	if err != nil {
 		return err
@@ -3246,6 +3328,9 @@ func (h *Host) cancelSpaceBot(ctx context.Context, spaceID, sessionID, botID str
 }
 
 func (h *Host) respondSpacePermission(ctx context.Context, spaceID, sessionID, botID, requestID, optionID string) error {
+	if h.hasPendingMeshPermission(requestID) || isRemoteMeshBotID(botID) {
+		return h.respondMeshPermission(ctx, requestID, optionID)
+	}
 	sc, err := h.sidecar()
 	if err != nil {
 		return err

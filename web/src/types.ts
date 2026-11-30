@@ -100,6 +100,7 @@ export interface SpaceMemberLive {
   agentName: string;
   model?: string;
   isLead: boolean;
+  remoteNodeId?: string;
   status: Status;
   error?: string;
   pending?: number;
@@ -183,6 +184,85 @@ export interface BotFiles {
   memoryPath: string;
 }
 
+export type MeshPermissionPolicy = "delegate_to_caller" | "read_only" | "allowlist" | "auto_approve";
+
+export interface MeshConfig {
+  enabled: boolean;
+  relayUrl: string;
+  token: string;
+  nodeId: string;
+  nodeName: string;
+  tags: string[];
+  allowedWorkspaces: string[];
+  remotePermissionPolicy: MeshPermissionPolicy;
+  allowedTools?: string[];
+  maxHops: number;
+}
+
+export interface MeshAgentSummary {
+  id: string;
+  name: string;
+  available: boolean;
+}
+
+export interface MeshNodeInfo {
+  nodeId: string;
+  nodeName: string;
+  os: string;
+  arch: string;
+  version: string;
+  tags: string[];
+  agents: MeshAgentSummary[];
+  allowedWorkspaces: string[];
+  permissionPolicy: string;
+  status: "online" | "offline";
+  lastSeenAt: string;
+}
+
+export interface MeshClientStatus {
+  enabled: boolean;
+  connected: boolean;
+  nodeId: string;
+  nodeName: string;
+  relayUrl: string;
+  lastError?: string;
+  peerCount: number;
+}
+
+export interface MeshPendingPermission {
+  fromNode: string;
+  traceId: string;
+  taskId?: string;
+  conversationId?: string;
+  requestId: string;
+  toolTitle?: string;
+  toolKind?: string;
+  toolInput?: unknown;
+  options?: PermissionOption[];
+  createdAt: number;
+}
+
+export interface MeshDelegateTaskInput {
+  nodeId: string;
+  cwd: string;
+  prompt: string;
+  agent?: string;
+  timeoutSec?: number;
+  async?: boolean;
+}
+
+export interface MeshTaskStatusResult {
+  taskId: string;
+  nodeId: string;
+  traceId?: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  output?: string;
+  error?: string;
+  errorCode?: string;
+  toolCalls?: number;
+  durationMs?: number;
+}
+
 export interface Settings {
   theme: "system" | "light" | "dark";
   themeBackground?: "acrylic" | "solid";
@@ -198,6 +278,7 @@ export interface Settings {
   agents: Record<string, AgentOverride>;
   customAgents: CustomAgent[] | null;
   bots?: Bot[] | null;
+  mesh?: MeshConfig;
 }
 
 export interface AgentInfo {
@@ -358,6 +439,8 @@ export interface Bootstrap {
   agents: AgentInfo[];
   conversations: Meta[] | null;
   spaces?: Space[] | null;
+  meshStatus?: MeshClientStatus;
+  meshNodes?: MeshNodeInfo[];
   nodeVersion: string;
   nodeError?: string;
 }
@@ -453,7 +536,10 @@ export type Push =
   | { kind: "space_meta"; spaceId: string; space: Space }
   | { kind: "space_live"; spaceId: string; sessionId?: string; spaceMembers: SpaceMemberLive[] }
   | { kind: "space_session_removed"; spaceId: string; sessionId: string }
-  | { kind: "space_removed"; spaceId: string };
+  | { kind: "space_removed"; spaceId: string }
+  | { kind: "mesh_nodes"; meshNodes: MeshNodeInfo[] }
+  | { kind: "mesh_status"; meshStatus: MeshClientStatus }
+  | { kind: "mesh_perm_req"; meshPermReq: MeshPendingPermission };
 
 export type AgentUpdateChannel = "mise" | "npm" | "bun" | "pnpm" | "brew" | "native" | "unknown";
 

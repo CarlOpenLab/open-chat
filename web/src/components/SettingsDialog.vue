@@ -4,6 +4,7 @@ import {
   AppstoreOutlined,
   BgColorsOutlined,
   CloseOutlined,
+  ClusterOutlined,
   DeleteOutlined,
   EditOutlined,
   PlusOutlined,
@@ -16,6 +17,7 @@ import { api } from "../api";
 import { sendTestNotification } from "../notify";
 import { refreshAgents, saveSettings, store } from "../store";
 import type { AgentUpdateChannel, AgentUpdateReport, AgentUpdateResult, CustomAgent, Settings } from "../types";
+import MeshSettingsTab from "./MeshSettingsTab.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 
 const props = defineProps<{ open: boolean }>();
@@ -45,6 +47,18 @@ watch(
       local.value.recentDirs = local.value.recentDirs ?? [];
       local.value.themeBackground = local.value.themeBackground === "solid" ? "solid" : "acrylic";
       local.value.conversationGroupBy = local.value.conversationGroupBy === "project" ? "project" : "time";
+      local.value.mesh = {
+        enabled: false,
+        relayUrl: "",
+        token: "",
+        nodeId: "",
+        nodeName: "",
+        tags: [],
+        allowedWorkspaces: [],
+        remotePermissionPolicy: "delegate_to_caller",
+        maxHops: 2,
+        ...(local.value.mesh ?? {}),
+      };
       if (store.settingsTab) {
         tab.value = store.settingsTab;
         store.settingsTab = "";
@@ -396,6 +410,12 @@ const navGroups = [
     items: [
       { key: "agents", label: "ACP 供应商", desc: "启停内置 Agent、覆盖启动命令或添加自定义 ACP 命令", icon: ApiOutlined },
       { key: "updates", label: "Agent 管理", desc: "按本机环境安装、原渠道升级或卸载 Agent", icon: AppstoreOutlined },
+    ],
+  },
+  {
+    label: "互联",
+    items: [
+      { key: "mesh", label: "多机中继", desc: "接入 cc-admin 中继服务器，实现多机发现、跨机委派与 Space 远程协作", icon: ClusterOutlined },
     ],
   },
   {
@@ -986,6 +1006,9 @@ const activeNav = computed(() => {
             </div>
           </section>
           </div>
+
+          <!-- Multi-machine Mesh Relay -->
+          <MeshSettingsTab v-else-if="tab === 'mesh' && local?.mesh" v-model:mesh="local.mesh" />
 
           <!-- General Preferences -->
           <div v-else-if="tab === 'general' && local" class="flex flex-col gap-1">

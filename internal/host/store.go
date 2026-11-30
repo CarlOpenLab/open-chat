@@ -338,6 +338,7 @@ func loadSettings(dir string) Settings {
 	if s.SendKey == "" {
 		s.SendKey = "modEnter"
 	}
+	s.Mesh = s.Mesh.normalize()
 	return s
 }
 

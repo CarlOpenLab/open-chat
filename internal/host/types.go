@@ -22,6 +22,7 @@ type Settings struct {
 	Agents         map[string]AgentOverride `json:"agents"`
 	CustomAgents   []CustomAgent            `json:"customAgents"`
 	Bots           []Bot                    `json:"bots"`
+	Mesh           MeshConfig               `json:"mesh"`
 }
 
 // Bot is a persistent agent persona with its own directory (SOUL.md & MEMORY.md)
@@ -114,17 +115,18 @@ type SpaceFiles struct {
 
 // SpaceMemberLive reports the live session state of one bot inside a space.
 type SpaceMemberLive struct {
-	BotID       string `json:"botId"`
-	BotName     string `json:"botName"`
-	AgentID     string `json:"agentId"`
-	AgentName   string `json:"agentName"`
-	Model       string `json:"model,omitempty"`
-	IsLead      bool   `json:"isLead"`
-	Status      string `json:"status"` // idle | connecting | ready | running | error
-	Error       string `json:"error,omitempty"`
-	Pending     int    `json:"pending,omitempty"`
-	Queued      int    `json:"queued,omitempty"` // invokes waiting in the member's queue
-	ActiveRunID string `json:"activeRunId,omitempty"`
+	BotID        string `json:"botId"`
+	BotName      string `json:"botName"`
+	AgentID      string `json:"agentId"`
+	AgentName    string `json:"agentName"`
+	Model        string `json:"model,omitempty"`
+	IsLead       bool   `json:"isLead"`
+	RemoteNodeID string `json:"remoteNodeId,omitempty"`
+	Status       string `json:"status"` // idle | connecting | ready | running | error
+	Error        string `json:"error,omitempty"`
+	Pending      int    `json:"pending,omitempty"`
+	Queued       int    `json:"queued,omitempty"` // invokes waiting in the member's queue
+	ActiveRunID  string `json:"activeRunId,omitempty"`
 }
 
 // SpaceDetail is a space with one session's transcript and live member states.
@@ -306,19 +308,22 @@ type AgentUpdateProgress struct {
 
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
-	Kind           string               `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_session_removed | space_removed
-	ConversationID string               `json:"conversationId,omitempty"`
-	SpaceID        string               `json:"spaceId,omitempty"`
-	SessionID      string               `json:"sessionId,omitempty"`
-	Events         []Event              `json:"events,omitempty"`
-	Live           *LiveState           `json:"live,omitempty"`
-	Meta           *Meta                `json:"meta,omitempty"`
-	Space          *Space               `json:"space,omitempty"`
-	SpaceMembers   []SpaceMemberLive    `json:"spaceMembers,omitempty"`
-	Settings       *Settings            `json:"settings,omitempty"`
-	AgentUpdate    *AgentUpdateProgress `json:"agentUpdate,omitempty"`
-	TermOut        *TermOut             `json:"termOut,omitempty"`
-	TermExit       *TermExit            `json:"termExit,omitempty"`
+	Kind           string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_session_removed | space_removed | mesh_nodes | mesh_status | mesh_perm_req
+	ConversationID string                 `json:"conversationId,omitempty"`
+	SpaceID        string                 `json:"spaceId,omitempty"`
+	SessionID      string                 `json:"sessionId,omitempty"`
+	Events         []Event                `json:"events,omitempty"`
+	Live           *LiveState             `json:"live,omitempty"`
+	Meta           *Meta                  `json:"meta,omitempty"`
+	Space          *Space                 `json:"space,omitempty"`
+	SpaceMembers   []SpaceMemberLive      `json:"spaceMembers,omitempty"`
+	Settings       *Settings              `json:"settings,omitempty"`
+	AgentUpdate    *AgentUpdateProgress   `json:"agentUpdate,omitempty"`
+	TermOut        *TermOut               `json:"termOut,omitempty"`
+	TermExit       *TermExit              `json:"termExit,omitempty"`
+	MeshNodes      []MeshNodeInfo         `json:"meshNodes,omitempty"`
+	MeshStatus     *MeshClientStatus      `json:"meshStatus,omitempty"`
+	MeshPermReq    *MeshPendingPermission `json:"meshPermReq,omitempty"`
 }
 
 // WorkspaceNode describes a file or directory for the workspace file tree.
@@ -358,16 +363,18 @@ type TermExit struct {
 
 // Bootstrap is everything the page needs to draw its first frame.
 type Bootstrap struct {
-	Version       string      `json:"version"`
-	Platform      string      `json:"platform"`
-	Mode          string      `json:"mode"` // desktop | web
-	Home          string      `json:"home"`
-	Settings      Settings    `json:"settings"`
-	Agents        []AgentInfo `json:"agents"`
-	Conversations []Meta      `json:"conversations"`
-	Spaces        []Space     `json:"spaces"`
-	NodeVersion   string      `json:"nodeVersion"`
-	NodeError     string      `json:"nodeError,omitempty"`
+	Version       string           `json:"version"`
+	Platform      string           `json:"platform"`
+	Mode          string           `json:"mode"` // desktop | web
+	Home          string           `json:"home"`
+	Settings      Settings         `json:"settings"`
+	Agents        []AgentInfo      `json:"agents"`
+	Conversations []Meta           `json:"conversations"`
+	Spaces        []Space          `json:"spaces"`
+	MeshStatus    MeshClientStatus `json:"meshStatus"`
+	MeshNodes     []MeshNodeInfo   `json:"meshNodes"`
+	NodeVersion   string           `json:"nodeVersion"`
+	NodeError     string           `json:"nodeError,omitempty"`
 }
 
 // DirListing is one directory of the folder picker.

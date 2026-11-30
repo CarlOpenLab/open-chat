@@ -80,6 +80,8 @@ type Host struct {
 	botStarted time.Time
 	botStop    chan struct{}
 	botDone    chan struct{}
+
+	mesh *meshManager
 }
 
 type live struct {
@@ -92,8 +94,9 @@ type live struct {
 
 // New opens the data directory and prepares the host. Agents start lazily.
 func New(opts Options) (*Host, error) {
-	if opts.Push == nil {
-		opts.Push = func(Push) {}
+	userPush := opts.Push
+	if userPush == nil {
+		userPush = func(Push) {}
 	}
 	st, err := openStore(opts.DataDir)
 	if err != nil {
@@ -115,6 +118,11 @@ func New(opts Options) (*Host, error) {
 		botRuns:       map[string]botRunState{},
 		botStarted:    time.Now(),
 	}
+	h.opts.Push = func(p Push) {
+		userPush(p)
+		h.onHostPush(p)
+	}
+	h.startMesh()
 	// Resolve the login environment and warm the sidecar up in the
 	// background, so the first conversation doesn't wait for either.
 	go func() {
@@ -125,6 +133,7 @@ func New(opts Options) (*Host, error) {
 
 // Close stops the agents, terminals and writes everything pending to disk.
 func (h *Host) Close() {
+	h.stopMesh()
 	h.closeFileServer()
 	h.closeAllTerms()
 	h.scMu.Lock()
@@ -341,6 +350,13 @@ func (h *Host) effectiveAgentEnv(a AgentInfo) map[string]string {
 			}
 			out["CODEBUDDY_INTERNET_ENVIRONMENT"] = ""
 		}
+	}
+	if mcpURL, mcpToken := h.mcpEndpointInfo(); mcpURL != "" {
+		if out == nil {
+			out = map[string]string{}
+		}
+		out["OPEN_CHAT_MCP_URL"] = mcpURL
+		out["OPEN_CHAT_MCP_TOKEN"] = mcpToken
 	}
 	if len(a.Env) > 0 {
 		if out == nil {
