@@ -1,10 +1,10 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
-	"context"
 	"testing"
 )
 
@@ -37,6 +37,10 @@ func newTestSpaceHost(t *testing.T) (*Host, *API) {
 		lives:         map[string]*live{},
 		spaceRuntimes: map[string]*spaceRuntime{},
 	}
+	t.Cleanup(func() {
+		h.stopSpaceRuns()
+		h.Close()
+	})
 	return h, NewAPI(h)
 }
 
@@ -453,4 +457,3 @@ func TestNewSpaceSessionReusesEmptyAndPopulatesPreview(t *testing.T) {
 		t.Fatalf("expected fresh session after previous session received messages")
 	}
 }
-
