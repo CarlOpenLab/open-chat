@@ -102,7 +102,6 @@ export const store = reactive({
   workspaceReveal: null as { path: string[]; seq: number } | null,
   settingsOpen: false,
   settingsTab: "agents" as string,
-  meshPanelOpen: false,
   botsOpen: false,
   botsInitialMode: "list" as "list" | "create",
   botsInitialBotId: null as string | null,

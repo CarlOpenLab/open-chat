@@ -996,11 +996,6 @@ const avatarMenu = computed(() => ({
 }));
 
 const needsNode = computed(() => Boolean(store.boot?.nodeError));
-const meshConnected = computed(() => Boolean(store.meshStatus?.connected));
-const remoteOnlinePeers = computed(() =>
-  (store.meshNodes ?? []).filter((n) => n.status === "online" && n.nodeId !== store.meshStatus?.nodeId),
-);
-const meshPendingCount = computed(() => store.meshPendingPerms.length);
 const bots = computed(() => store.settings?.bots ?? []);
 const expandedBotIds = ref<Set<string>>(new Set());
 const botSearch = ref("");
@@ -1009,9 +1004,9 @@ const showArchivedSpaces = ref(false);
 const spaceToDelete = ref<Space | null>(null);
 
 const navTabs: { mode: NavMode; icon: string; label: string }[] = [
-  { mode: "chat", icon: "lucide:message-square-text", label: "普通对话" },
-  { mode: "bot", icon: "lucide:sparkles", label: "AI Bot" },
-  { mode: "space", icon: "lucide:users-round", label: "协作空间" },
+  { mode: "chat", icon: "lucide:messages-circle", label: "普通对话" },
+  { mode: "bot", icon: "lucide:bot", label: "AI Bot" },
+  { mode: "space", icon: "lucide:atom", label: "协作空间" },
 ];
 
 // Aggregated cross-mode badges for top mode switcher icons
@@ -1536,6 +1531,7 @@ async function confirmDeleteSpaceSession() {
 
       <div
         class="flex-1 min-h-0 overflow-y-auto px-2 pb-[10px]"
+        :class="{ 'flex flex-col': !items.length }"
         @click.capture="onListClickCapture"
         @contextmenu="onListContextMenu"
         @scroll="closeConvCtx"
@@ -1553,7 +1549,7 @@ async function confirmDeleteSpaceSession() {
         />
         <div
           v-else
-          class="flex flex-col items-center justify-center gap-2 py-10 px-[14px] text-center"
+          class="flex-1 flex flex-col items-center justify-center gap-2 py-10 px-[14px] text-center"
         >
           <InboxOutlined v-if="showArchived" class="text-[18px] text-ink-3 opacity-50" />
           <MessageOutlined v-else class="text-[18px] text-ink-3 opacity-50" />
@@ -1668,6 +1664,7 @@ async function confirmDeleteSpaceSession() {
 
       <div
         class="flex-1 min-h-0 overflow-y-auto px-2 pb-[10px]"
+        :class="{ 'flex flex-col': filteredBots.length === 0 }"
         @click.capture="onListClickCapture"
         @contextmenu="onListContextMenu"
         @scroll="closeConvCtx"
@@ -1765,7 +1762,7 @@ async function confirmDeleteSpaceSession() {
           </div>
         </div>
 
-        <div v-else class="flex flex-col items-center justify-center gap-2 py-12 px-[14px] text-center">
+        <div v-else class="flex-1 flex flex-col items-center justify-center gap-2 py-10 px-[14px] text-center">
           <Icon icon="lucide:sparkles" :width="22" :height="22" class="text-ink-3 opacity-50" />
           <div class="text-[12.5px] text-ink-3">
             {{ botSearch ? "没有匹配的 Bot" : "还没有创建任何 Bot" }}
@@ -1837,7 +1834,10 @@ async function confirmDeleteSpaceSession() {
         <span class="ml-auto text-[11px] text-ink-3 px-[6px] leading-[17px] rounded-full bg-hover font-mono">{{ archivedSpacesCount }}</span>
       </div>
 
-      <div class="flex-1 min-h-0 overflow-y-auto px-2 pb-[10px]">
+      <div
+        class="flex-1 min-h-0 overflow-y-auto px-2 pb-[10px]"
+        :class="{ 'flex flex-col': filteredSpaces.length === 0 }"
+      >
         <div v-if="filteredSpaces.length > 0" class="flex flex-col gap-1.5">
           <div v-for="sp in filteredSpaces" :key="sp.id" class="flex flex-col gap-[2px]">
             <!-- Space Group Header: Stacked Bot Avatars + Name (full row toggles collapse) -->
@@ -2105,7 +2105,7 @@ async function confirmDeleteSpaceSession() {
           </div>
         </div>
 
-        <div v-else class="flex flex-col items-center justify-center gap-2 py-12 px-[14px] text-center">
+        <div v-else class="flex-1 flex flex-col items-center justify-center gap-2 py-10 px-[14px] text-center">
           <Icon icon="lucide:users-round" :width="22" :height="22" class="text-ink-3 opacity-50" />
           <div class="text-[12.5px] text-ink-3">
             {{ spaceSearch ? "没有匹配的协作空间" : showArchivedSpaces ? "还没有归档的协作空间" : "还没有协作空间" }}
@@ -2184,36 +2184,6 @@ async function confirmDeleteSpaceSession() {
         <input id="avatar-file-input" type="file" accept="image/*" hidden @change="onAvatarPick" />
 
         <span class="flex-1" />
-
-        <Tooltip
-          :title="
-            meshPendingCount > 0
-              ? `远程节点（${meshPendingCount} 条待确认权限）`
-              : meshConnected
-                ? `远程节点（${remoteOnlinePeers.length} 台在线）`
-                : '远程节点（未连接）'
-          "
-          :mouse-enter-delay="0.35"
-        >
-          <button
-            class="relative inline-flex items-center justify-center gap-1 min-w-7 h-7 px-1.5 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-3 cursor-pointer transition-all duration-140 ease-oc hover:bg-hover hover:border-line hover:text-ink active:scale-[0.94]"
-            aria-label="远程节点"
-            @click="store.meshPanelOpen = true"
-          >
-            <Icon icon="lucide:network" :width="15" :height="15" />
-            <span v-if="remoteOnlinePeers.length > 0" class="text-[11px] font-mono text-ink-2 leading-none">
-              {{ remoteOnlinePeers.length }}
-            </span>
-            <span
-              v-if="meshPendingCount > 0"
-              class="absolute top-[3px] right-[3px] w-[6px] h-[6px] rounded-full bg-warn animate-oc-pulse"
-            />
-            <span
-              v-else-if="meshConnected"
-              class="absolute top-[3px] right-[3px] w-[5.5px] h-[5.5px] rounded-full bg-ok"
-            />
-          </button>
-        </Tooltip>
 
         <Tooltip :title="`设置 (${isMac ? '⌘' : 'Ctrl'} ,)`" :mouse-enter-delay="0.35">
           <button

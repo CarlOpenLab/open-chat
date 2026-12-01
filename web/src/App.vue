@@ -7,7 +7,6 @@ import AppSidebar from "./components/AppSidebar.vue";
 import BotsDialog from "./components/BotsDialog.vue";
 import BotWelcome from "./components/BotWelcome.vue";
 import ChatView from "./components/ChatView.vue";
-import MeshPanelDialog from "./components/MeshPanelDialog.vue";
 import NewChat from "./components/NewChat.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import SpaceDialog from "./components/SpaceDialog.vue";
@@ -224,24 +223,16 @@ onBeforeUnmount(() => {
                 />
               </main>
               <SettingsDialog v-model:open="store.settingsOpen" />
-              <MeshPanelDialog v-model:open="store.meshPanelOpen" />
               <BotsDialog v-model:open="store.botsOpen" />
               <SpaceDialog v-model:open="store.spaceDialogOpen" />
 
               <!-- Global floating cross-machine permission approval card -->
               <div
-                v-if="store.meshPendingPerms.length > 0 && !store.meshPanelOpen"
+                v-if="store.meshPendingPerms.length > 0"
                 class="fixed right-4 bottom-4 z-[1900] w-[360px] max-w-[calc(100vw-32px)] rounded-[12px] bg-modal border border-solid border-warn/50 shadow-pop p-3 flex flex-col gap-2"
               >
                 <div class="flex items-center justify-between gap-2">
                   <span class="text-[12px] fw-600 text-warn">远程节点权限确认 ({{ store.meshPendingPerms.length }})</span>
-                  <button
-                    type="button"
-                    class="border-0 bg-transparent text-[11px] text-ink-3 cursor-pointer hover:text-ink"
-                    @click="store.meshPanelOpen = true"
-                  >
-                    打开面板
-                  </button>
                 </div>
                 <div
                   v-for="p in store.meshPendingPerms.slice(0, 2)"
