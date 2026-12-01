@@ -13,6 +13,10 @@ export default defineConfig({
   devUrl: "http://127.0.0.1:5173",
   devCommand: "pnpm dev:web",
   buildCommand: "pnpm build:web",
+  // openchat://install?url=… imports a Bot/Space bundle; .ocbundle files open
+  // through the same import dialog.
+  urlSchemes: ["openchat"],
+  fileAssociations: [{ ext: ["ocbundle"], name: "open-chat Bundle" }],
   // The frontend is embedded by internal/webdist (go:embed) so that the
   // `serve` mode can reach it too; mygo.SetFrontend hands it to the window.
   bindings: "web/src/gen/mygo.ts",

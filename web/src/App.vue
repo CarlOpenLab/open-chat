@@ -7,6 +7,7 @@ import AppSidebar from "./components/AppSidebar.vue";
 import BotsDialog from "./components/BotsDialog.vue";
 import BotWelcome from "./components/BotWelcome.vue";
 import ChatView from "./components/ChatView.vue";
+import ImportBundleDialog from "./components/ImportBundleDialog.vue";
 import NewChat from "./components/NewChat.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import SpaceDialog from "./components/SpaceDialog.vue";
@@ -225,6 +226,7 @@ onBeforeUnmount(() => {
               <SettingsDialog v-model:open="store.settingsOpen" />
               <BotsDialog v-model:open="store.botsOpen" />
               <SpaceDialog v-model:open="store.spaceDialogOpen" />
+              <ImportBundleDialog />
 
               <!-- Global floating cross-machine permission approval card -->
               <div

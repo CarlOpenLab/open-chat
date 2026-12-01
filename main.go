@@ -129,6 +129,16 @@ func desktop() {
 		log.Fatal(err)
 	}
 	mygo.App.OnDidBecomeActive(func() { mygo.ClearNotifications() })
+	if err := mygo.App.RegisterURLScheme("openchat"); err != nil {
+		// macOS uses urlSchemes in mygo.config.ts; other systems register here.
+		log.Printf("openchat:// scheme unavailable: %v", err)
+	}
+	mygo.App.OnOpenURL(func(raw string) {
+		h.QueueBundleSource(host.BundleSource{URL: raw})
+	})
+	mygo.App.OnOpenFile(func(path string) {
+		h.QueueBundleSource(host.BundleSource{Path: path})
+	})
 	mygo.BindAs("Host", host.NewAPI(h))
 	// Also in development builds: a plain `go build` has no embedded frontend
 	// of its own, and this is what serves the page then.
@@ -152,6 +162,9 @@ func desktop() {
 			opts.TrafficLightPosition = &mygo.Point{X: 18, Y: 18}
 		}
 		win = mygo.NewWindow(opts)
+		win.OnFileDrop(func(e *mygo.FileDropEvent) {
+			h.QueueBundlePaths(e.Paths)
+		})
 		_ = win
 		// The default menu has no room for "Check for Updates…"; on Windows
 		// and Linux there is no menu bar at all, and the settings dialog

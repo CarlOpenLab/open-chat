@@ -311,7 +311,7 @@ type AgentUpdateProgress struct {
 
 // Push is what the host tells the pages, as the "push" event.
 type Push struct {
-	Kind           string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_session_removed | space_removed | mesh_nodes | mesh_status | mesh_perm_req
+	Kind           string                 `json:"kind"` // events | live | meta | removed | focus | settings | agent_update | term_out | term_exit | space_events | space_meta | space_live | space_session_removed | space_removed | mesh_nodes | mesh_status | mesh_perm_req | bundle_source
 	ConversationID string                 `json:"conversationId,omitempty"`
 	SpaceID        string                 `json:"spaceId,omitempty"`
 	SessionID      string                 `json:"sessionId,omitempty"`
@@ -327,6 +327,7 @@ type Push struct {
 	MeshNodes      []MeshNodeInfo         `json:"meshNodes,omitempty"`
 	MeshStatus     *MeshClientStatus      `json:"meshStatus,omitempty"`
 	MeshPermReq    *MeshPendingPermission `json:"meshPermReq,omitempty"`
+	BundleSource   *BundleSource          `json:"bundleSource,omitempty"`
 }
 
 // WorkspaceNode describes a file or directory for the workspace file tree.

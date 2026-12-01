@@ -15,6 +15,7 @@ import type {
   AgentUpdateProgress,
   Block,
   Bootstrap,
+  BundleSource,
   ConfigOption,
   LiveState,
   MeshClientStatus,
@@ -105,6 +106,8 @@ export const store = reactive({
   botsOpen: false,
   botsInitialMode: "list" as "list" | "create",
   botsInitialBotId: null as string | null,
+  importOpen: false,
+  importSource: null as BundleSource | null,
   search: "",
   userAvatar: localStorage.getItem("oc.userAvatar") || "",
   /** Tracks turn completion outcomes per conversation for sidebar status badges. */
@@ -591,6 +594,12 @@ function onPush(p: Push) {
         ];
       }
       return;
+    case "bundle_source":
+      if (p.bundleSource) {
+        store.importSource = p.bundleSource;
+        store.importOpen = true;
+      }
+      return;
   }
 }
 
@@ -668,6 +677,11 @@ export async function init() {
   try {
     await reload();
     await migrateLegacyArchives();
+    const pendingSource = await api.consumeBundleSource();
+    if (pendingSource) {
+      store.importSource = pendingSource;
+      store.importOpen = true;
+    }
     if (store.navMode === "chat") {
       const last = localStorage.getItem("oc.active");
       if (last && store.metas[last] && !store.metas[last].botId) await select(last);
@@ -1059,6 +1073,12 @@ export function openBots(initialMode: "list" | "create" = "list", botId?: string
   store.botsInitialMode = initialMode;
   store.botsInitialBotId = botId ?? null;
   store.botsOpen = true;
+}
+
+/** Opens the bundle import dialog, optionally already pointed at a deep link or file. */
+export function openImportDialog(source: BundleSource | null = null) {
+  store.importSource = source;
+  store.importOpen = true;
 }
 
 export async function startBot(botId: string, promptOverride = "") {

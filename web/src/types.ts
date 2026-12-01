@@ -184,6 +184,50 @@ export interface BotFiles {
   memoryPath: string;
 }
 
+/** Where an import request came from: `openchat://install?url=…` or a file. */
+export interface BundleSource {
+  url?: string;
+  path?: string;
+}
+
+export interface BundleBotPreview {
+  key: string;
+  name: string;
+  agentId: string;
+  agentName?: string;
+  agentAvailable: boolean;
+  description?: string;
+  avatar?: string;
+  soul?: string;
+  memory?: string;
+}
+
+export interface BundleSpacePreview {
+  key: string;
+  name: string;
+  description?: string;
+  members: string[];
+  leaderName?: string;
+  leaderAgentId?: string;
+  soul?: string;
+  memory?: string;
+}
+
+export interface BundlePreview {
+  version: number;
+  bots: BundleBotPreview[];
+  spaces: BundleSpacePreview[];
+  warnings: string[];
+  /** The exact document to pass to `importBundle`. */
+  payload: string;
+}
+
+export interface ImportResult {
+  bots: Bot[];
+  spaces: Space[];
+  source?: string;
+}
+
 export type MeshPermissionPolicy = "delegate_to_caller" | "read_only" | "allowlist" | "auto_approve";
 
 export interface MeshConfig {
@@ -542,7 +586,8 @@ export type Push =
   | { kind: "space_removed"; spaceId: string }
   | { kind: "mesh_nodes"; meshNodes: MeshNodeInfo[] }
   | { kind: "mesh_status"; meshStatus: MeshClientStatus }
-  | { kind: "mesh_perm_req"; meshPermReq: MeshPendingPermission };
+  | { kind: "mesh_perm_req"; meshPermReq: MeshPendingPermission }
+  | { kind: "bundle_source"; bundleSource: BundleSource };
 
 export type AgentUpdateChannel = "mise" | "npm" | "bun" | "pnpm" | "brew" | "native" | "unknown";
 

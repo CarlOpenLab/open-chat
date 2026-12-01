@@ -52,7 +52,13 @@ type Host struct {
 	env       []string
 
 	settingsMu sync.Mutex
-	settings   Settings
+	// settingsWriteMu serializes read-modify-write of the whole Settings
+	// document (saves and bundle imports).
+	settingsWriteMu sync.Mutex
+	settings        Settings
+
+	bundleMu      sync.Mutex
+	pendingBundle *BundleSource
 
 	scMu        sync.Mutex
 	sc          *sidecarProc
@@ -470,6 +476,8 @@ func (h *Host) createOpts(agentID, cwd string, remember bool, mutate func(*Meta)
 }
 
 func (h *Host) rememberDir(dir, agentID string) {
+	h.settingsWriteMu.Lock()
+	defer h.settingsWriteMu.Unlock()
 	h.settingsMu.Lock()
 	s := h.settings
 	if dir != "" {

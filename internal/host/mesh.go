@@ -1076,6 +1076,15 @@ var meshWorkspaceGuardedMethods = map[string]int{
 	"TermCreate": 0, "ProbeModels": 1, "RefreshModels": 1,
 }
 
+// meshLocalOnlyMethods may only be called from this machine's pages. Import is
+// a filesystem write surface; never expose it to other relay nodes.
+var meshLocalOnlyMethods = map[string]bool{
+	"PreviewBundle":       true,
+	"PreviewBundleSource": true,
+	"ImportBundle":        true,
+	"ConsumeBundleSource": true,
+}
+
 func (m *meshManager) handleInboundRPC(ctx context.Context, env meshEnvelope) {
 	var req meshRPCReq
 	if err := json.Unmarshal(env.Payload, &req); err != nil {
@@ -1140,6 +1149,11 @@ func (m *meshManager) handleInboundRPC(ctx context.Context, env meshEnvelope) {
 				return
 			}
 		}
+	}
+
+	if meshLocalOnlyMethods[req.Method] {
+		m.replyRPCError(ctx, env, meshErrPermissionDenied, fmt.Sprintf("method is local-only: %s", req.Method))
+		return
 	}
 
 	fn, ok := m.methods[req.Method]

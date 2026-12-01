@@ -411,7 +411,10 @@ func (a *API) Delete(id string) error {
 
 // SaveSettings stores the settings and returns them as stored.
 func (a *API) SaveSettings(s Settings) (Settings, error) {
-	h := a.h
+	return a.h.saveSettings(s)
+}
+
+func (h *Host) saveSettings(s Settings) (Settings, error) {
 	if s.Agents == nil {
 		s.Agents = map[string]AgentOverride{}
 	}
@@ -434,6 +437,14 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 	}
 	s.Bots = bots
 	s.Mesh = s.Mesh.normalize()
+	h.settingsWriteMu.Lock()
+	defer h.settingsWriteMu.Unlock()
+	return h.writeSettings(s)
+}
+
+// writeSettings stores s and applies its side effects. Callers hold
+// settingsWriteMu.
+func (h *Host) writeSettings(s Settings) (Settings, error) {
 	h.settingsMu.Lock()
 	h.settings = s
 	h.settingsMu.Unlock()

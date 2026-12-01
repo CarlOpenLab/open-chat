@@ -31,6 +31,7 @@ import {
   newSpaceSession,
   openBotChat,
   openBots,
+  openImportDialog,
   openSpaceDialog,
   pin,
   pinSpace,
@@ -2184,6 +2185,16 @@ async function confirmDeleteSpaceSession() {
         <input id="avatar-file-input" type="file" accept="image/*" hidden @change="onAvatarPick" />
 
         <span class="flex-1" />
+
+        <Tooltip title="导入物料" :mouse-enter-delay="0.35">
+          <button
+            class="inline-grid place-items-center w-7 h-7 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-3 cursor-pointer transition-all duration-140 ease-oc hover:bg-hover hover:border-line hover:text-ink active:scale-[0.94] p-0"
+            aria-label="导入物料"
+            @click="openImportDialog()"
+          >
+            <Icon icon="lucide:package-plus" :width="15" :height="15" />
+          </button>
+        </Tooltip>
 
         <Tooltip :title="`设置 (${isMac ? '⌘' : 'Ctrl'} ,)`" :mouse-enter-delay="0.35">
           <button
