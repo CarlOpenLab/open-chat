@@ -122,6 +122,7 @@ interface MentionTarget {
   agentId?: string;
   agentName?: string;
   isLead: boolean;
+  isRemote?: boolean;
 }
 
 const mentionOpen = ref(false);
@@ -155,6 +156,17 @@ const mentionTargets = computed<MentionTarget[]>(() => {
       agentId: b.agentId,
       agentName: a?.name || b.agentId,
       isLead: !isDedicatedLeaderSpace.value && b.id === space.value.leadBotId,
+    });
+  }
+  const localId = store.meshStatus?.nodeId || "";
+  for (const n of store.meshNodes ?? []) {
+    if (n.status !== "online" || !n.nodeId || n.nodeId === localId) continue;
+    list.push({
+      id: `mesh:${n.nodeId}`,
+      name: n.nodeId,
+      description: `远程节点 · ${n.nodeName || n.nodeId} (${n.os}/${n.arch})`,
+      isLead: false,
+      isRemote: true,
     });
   }
   return list;
@@ -1416,12 +1428,13 @@ async function confirmDelete() {
               @mouseenter="mentionIndex = idx"
             >
               <div class="relative flex-none">
-                <span class="w-[26px] h-[26px] rounded-[7px] bg-surface border border-solid border-line grid place-items-center">
-                  <BotAvatar :avatar="t.avatar" :name="t.name" :size="22" :halo="false" />
+                <span class="w-[26px] h-[26px] rounded-[7px] bg-surface border border-solid border-line grid place-items-center text-ink-2">
+                  <Icon v-if="t.isRemote" icon="lucide:server" :width="14" :height="14" />
+                  <BotAvatar v-else :avatar="t.avatar" :name="t.name" :size="22" :halo="false" />
                 </span>
                 <span
                   class="absolute -right-[1.5px] -bottom-[1.5px] w-[7px] h-[7px] rounded-full border border-solid border-modal"
-                  :class="memberStatusOf(t.id) === 'running' || memberStatusOf(t.id) === 'ready' ? 'bg-ok' : 'bg-ink-3/50'"
+                  :class="t.isRemote || memberStatusOf(t.id) === 'running' || memberStatusOf(t.id) === 'ready' ? 'bg-ok' : 'bg-ink-3/50'"
                 />
               </div>
               <div class="min-w-0 flex-1">
@@ -1432,6 +1445,12 @@ async function confirmDelete() {
                     class="inline-flex items-center gap-0.5 px-1 h-[15px] rounded-[4px] bg-warn-soft text-warn text-[9.5px] fw-600"
                   >
                     超管
+                  </span>
+                  <span
+                    v-else-if="t.isRemote"
+                    class="inline-flex items-center gap-0.5 px-1 h-[15px] rounded-[4px] bg-hover text-ok text-[9.5px] fw-600"
+                  >
+                    远程
                   </span>
                 </div>
                 <div v-if="t.description" class="text-[10.5px] text-ink-3 truncate">{{ t.description }}</div>

@@ -457,7 +457,11 @@ func sanitizeSessionTitle(raw string, isBot bool) string {
 	if trimmed == "" {
 		return ""
 	}
+	trimmed = stripMeshContext(trimmed)
 	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "<mesh-context>") || strings.Contains(lower, "</mesh-context>") {
+		return ""
+	}
 	openLower := strings.ToLower(botContextOpenTag)
 	closeLower := strings.ToLower(botContextCloseTag)
 	if strings.HasPrefix(lower, openLower) {

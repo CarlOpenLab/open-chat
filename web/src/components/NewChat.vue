@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { CopyOutlined, DeleteOutlined, MenuUnfoldOutlined, WarningOutlined } from "@antdv-next/icons";
-import { Checkbox, Input, Modal, Popover, Select, Switch, Tooltip, message } from "antdv-next";
+import { Icon } from "@iconify/vue";
+import { Checkbox, Dropdown, Input, Modal, Popover, Select, Switch, Tooltip, message } from "antdv-next";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { isMac, listWorktrees, refreshAgents, removeWorktreeByPath, start, store } from "../store";
-import type { Block, WorktreeInfo } from "../types";
+import type { Block, MeshNodeInfo, WorktreeInfo } from "../types";
 import Composer from "./Composer.vue";
 import FolderPicker from "./FolderPicker.vue";
 import WindowControls from "./WindowControls.vue";
@@ -13,6 +14,63 @@ const cwd = ref<string>("");
 const draft = ref("");
 const folderOpen = ref(false);
 const busy = ref(false);
+
+// Target execution machine: "" = local machine, otherwise a connected remote peer nodeId.
+const targetNodeId = ref<string>("");
+const remoteCwd = ref<string>("");
+const remoteAgentId = ref<string>("");
+const machinePopoverOpen = ref(false);
+const remoteDirPopoverOpen = ref(false);
+
+const onlinePeers = computed<MeshNodeInfo[]>(() => {
+  const selfId = store.meshStatus?.nodeId || "";
+  return (store.meshNodes ?? []).filter((n) => n.status === "online" && n.nodeId && n.nodeId !== selfId);
+});
+const showMachineSelector = computed(() => Boolean(store.meshStatus?.connected) || onlinePeers.value.length > 0);
+const selectedRemoteNode = computed<MeshNodeInfo | null>(() =>
+  targetNodeId.value ? onlinePeers.value.find((n) => n.nodeId === targetNodeId.value) ?? null : null,
+);
+const isRemoteMode = computed(() => Boolean(selectedRemoteNode.value));
+const remoteAvailableAgents = computed(() =>
+  (selectedRemoteNode.value?.agents ?? []).filter((a) => a.available !== false),
+);
+const currentRemoteAgentLabel = computed(() => {
+  if (!remoteAgentId.value) return "默认 Agent";
+  const hit = remoteAvailableAgents.value.find((a) => a.id === remoteAgentId.value);
+  return hit?.name || remoteAgentId.value;
+});
+const remoteAgentMenu = computed(() => ({
+  items: [
+    { key: "", label: "远端默认 Agent" },
+    ...remoteAvailableAgents.value.map((a) => ({ key: a.id, label: a.name || a.id })),
+  ],
+  onClick: ({ key }: { key: string }) => {
+    remoteAgentId.value = key;
+  },
+}));
+
+watch(selectedRemoteNode, (node) => {
+  if (!node) {
+    if (targetNodeId.value) targetNodeId.value = "";
+    return;
+  }
+  const ws = node.allowedWorkspaces ?? [];
+  if (ws.length > 0 && !ws.includes(remoteCwd.value)) {
+    remoteCwd.value = ws[0];
+  }
+  const valid = new Set(remoteAvailableAgents.value.map((a) => a.id));
+  if (remoteAgentId.value && !valid.has(remoteAgentId.value)) {
+    remoteAgentId.value = "";
+  }
+});
+
+function pickMachine(nodeId: string) {
+  targetNodeId.value = nodeId;
+  machinePopoverOpen.value = false;
+  if (nodeId) {
+    worktreeEnabled.value = false;
+  }
+}
 
 // Execution environment: optional isolated Git Worktree configured in the bar Popover
 const isGitRepo = ref(false);
@@ -215,6 +273,10 @@ const worktreeButtonLabel = computed(() => {
 const agents = computed(() => store.agents.filter((a) => !a.disabled));
 const current = computed(() => agents.value.find((a) => a.id === selected.value));
 const projectTitle = computed(() => {
+  if (selectedRemoteNode.value) {
+    const name = selectedRemoteNode.value.nodeName || selectedRemoteNode.value.nodeId;
+    return `在 ${name} 上开始新任务`;
+  }
   const home = store.boot?.home;
   if (!cwd.value || (home && cwd.value === home)) return "开始一个新任务";
   return cwd.value.split("/").filter(Boolean).pop() || "开始一个新任务";
@@ -222,6 +284,23 @@ const projectTitle = computed(() => {
 
 async function send(blocks: Block[]) {
   if (busy.value) return;
+  if (selectedRemoteNode.value) {
+    const targetCwd = remoteCwd.value.trim();
+    if (!targetCwd) {
+      message.warning("请先选择或填写远端机器的工作目录");
+      return;
+    }
+    busy.value = true;
+    try {
+      await start(remoteAgentId.value, targetCwd, blocks, null, null, selectedRemoteNode.value.nodeId);
+      draft.value = "";
+    } catch (e) {
+      message.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      busy.value = false;
+    }
+    return;
+  }
   if (!current.value) {
     message.warning("先在输入框右下角选择一个 ACP 供应商");
     return;
@@ -328,18 +407,23 @@ const noAgent = computed(() => agents.value.length === 0);
         v-model:agent-id="selected"
         v-model:cwd="cwd"
         :worktree-mode="worktreeEnabled"
+        :hide-cwd="isRemoteMode"
+        :hide-permission="isRemoteMode"
+        :lock-provider="isRemoteMode"
         :live="emptyLive"
-        :agent-name="current?.name ?? '选择供应商'"
+        :agent-name="isRemoteMode ? currentRemoteAgentLabel : (current?.name ?? '选择供应商')"
         :selected-model-value="chosenModel?.value"
         :recent-dirs="store.settings?.recentDirs ?? []"
         :sending="busy"
-        :disabled="!current?.available"
+        :disabled="!isRemoteMode && !current?.available"
         :placeholder="
-          current?.available
-            ? worktreeEnabled
-              ? `在隔离 Worktree 中交给 ${current.name} 处理什么？`
-              : `交给 ${current.name} 处理什么？`
-            : '请在右下角选择一个已安装的 ACP 供应商…'
+          selectedRemoteNode
+            ? `在 ${selectedRemoteNode.nodeName || selectedRemoteNode.nodeId} 上处理什么？`
+            : current?.available
+              ? worktreeEnabled
+                ? `在隔离 Worktree 中交给 ${current.name} 处理什么？`
+                : `交给 ${current.name} 处理什么？`
+              : '请在右下角选择一个已安装的 ACP 供应商…'
         "
         @git-branch="(b) => (gitBaseBranch = b)"
         @git-branches="(list) => (gitBranches = list)"
@@ -351,6 +435,167 @@ const noAgent = computed(() => agents.value.length === 0);
         @cwd="folderOpen = true"
         @stop=""
       >
+        <template #bar-start>
+          <template v-if="showMachineSelector">
+            <Popover
+              :open="machinePopoverOpen"
+              trigger="click"
+              placement="bottomLeft"
+              :arrow="false"
+              @open-change="(v: boolean) => (machinePopoverOpen = v)"
+            >
+              <template #content>
+                <div class="w-[260px] flex flex-col gap-1">
+                  <div class="px-2 py-1 text-[10.5px] fw-560 text-ink-3">选择执行机器</div>
+                  <button
+                    type="button"
+                    class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] border border-solid text-left cursor-pointer transition-colors"
+                    :class="
+                      !isRemoteMode
+                        ? 'bg-active border-line-strong text-ink'
+                        : 'bg-transparent border-transparent text-ink-2 hover:bg-hover hover:text-ink'
+                    "
+                    @click="pickMachine('')"
+                  >
+                    <div class="flex items-center gap-2 min-w-0">
+                      <Icon icon="lucide:laptop" :width="14" :height="14" class="flex-none" />
+                      <div class="min-w-0">
+                        <div class="text-[12px] fw-560 truncate">本机</div>
+                        <div v-if="store.meshStatus?.nodeId" class="text-[10.5px] font-mono text-ink-3 truncate">
+                          @{{ store.meshStatus.nodeId }}
+                        </div>
+                      </div>
+                    </div>
+                    <Icon v-if="!isRemoteMode" icon="lucide:check" :width="13" :height="13" class="text-ok flex-none" />
+                  </button>
+
+                  <div class="h-[1px] bg-line my-0.5" />
+                  <div class="px-2 py-0.5 text-[10.5px] fw-560 text-ink-3">
+                    在线远程机器 ({{ onlinePeers.length }})
+                  </div>
+
+                  <button
+                    v-for="n in onlinePeers"
+                    :key="n.nodeId"
+                    type="button"
+                    class="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[8px] border border-solid text-left cursor-pointer transition-colors"
+                    :class="
+                      targetNodeId === n.nodeId
+                        ? 'bg-active border-line-strong text-ink'
+                        : 'bg-transparent border-transparent text-ink-2 hover:bg-hover hover:text-ink'
+                    "
+                    @click="pickMachine(n.nodeId)"
+                  >
+                    <div class="flex items-center gap-2 min-w-0">
+                      <span class="w-[6.5px] h-[6.5px] rounded-full bg-ok flex-none" />
+                      <div class="min-w-0">
+                        <div class="text-[12px] fw-560 truncate">{{ n.nodeName || n.nodeId }}</div>
+                        <div class="text-[10.5px] font-mono text-ink-3 truncate">
+                          @{{ n.nodeId }} · {{ n.os }}/{{ n.arch }}
+                        </div>
+                      </div>
+                    </div>
+                    <Icon v-if="targetNodeId === n.nodeId" icon="lucide:check" :width="13" :height="13" class="text-ok flex-none" />
+                  </button>
+
+                  <div v-if="onlinePeers.length === 0" class="px-2.5 py-2 text-[11.5px] text-ink-3">
+                    暂无其他在线节点
+                  </div>
+                </div>
+              </template>
+
+              <Tooltip title="选择在哪台机器上执行本次对话" :mouse-enter-delay="0.35">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-[5px] h-6 px-2 border border-solid rounded-[7px] text-[11.5px] cursor-pointer flex-none transition-colors duration-140"
+                  :class="
+                    isRemoteMode
+                      ? 'bg-surface-strong border-line-strong text-ink fw-560 shadow-card'
+                      : 'border-transparent bg-transparent text-ink-2 hover:bg-surface-2 hover:border-line hover:text-ink'
+                  "
+                >
+                  <span v-if="isRemoteMode" class="w-[6px] h-[6px] rounded-full bg-ok flex-none" />
+                  <Icon v-else icon="lucide:laptop" :width="12.5" :height="12.5" class="flex-none" />
+                  <span class="max-w-[120px] truncate">
+                    {{ selectedRemoteNode ? (selectedRemoteNode.nodeName || selectedRemoteNode.nodeId) : '本机' }}
+                  </span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-[11px] h-[11px] opacity-65 flex-none">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+              </Tooltip>
+            </Popover>
+
+            <span class="w-[1px] h-3 bg-line-strong mx-[2px]" />
+
+            <!-- Remote Directory & Remote Agent selectors when targeting a remote node -->
+            <template v-if="selectedRemoteNode">
+              <Popover
+                :open="remoteDirPopoverOpen"
+                trigger="click"
+                placement="bottomLeft"
+                :arrow="false"
+                @open-change="(v: boolean) => (remoteDirPopoverOpen = v)"
+              >
+                <template #content>
+                  <div class="w-[300px] flex flex-col gap-2">
+                    <div class="text-[11px] fw-560 text-ink-2">远端工作目录</div>
+                    <Input
+                      v-model:value="remoteCwd"
+                      size="small"
+                      class="font-mono text-[11.5px]"
+                      placeholder="输入远端允许访问的目录路径"
+                      @press-enter="remoteDirPopoverOpen = false"
+                    />
+                    <div v-if="selectedRemoteNode.allowedWorkspaces?.length" class="flex flex-col gap-1">
+                      <div class="text-[10.5px] text-ink-3">允许目录白名单</div>
+                      <button
+                        v-for="ws in selectedRemoteNode.allowedWorkspaces"
+                        :key="ws"
+                        type="button"
+                        class="w-full px-2 py-1 rounded-[7px] border border-solid text-left font-mono text-[11px] truncate cursor-pointer transition-colors"
+                        :class="
+                          remoteCwd === ws
+                            ? 'bg-active border-line-strong text-ink'
+                            : 'bg-transparent border-transparent text-ink-2 hover:bg-hover hover:text-ink'
+                        "
+                        @click="remoteCwd = ws; remoteDirPopoverOpen = false"
+                      >
+                        {{ ws }}
+                      </button>
+                    </div>
+                  </div>
+                </template>
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-[5px] h-6 px-2 border border-solid border-transparent rounded-[7px] bg-transparent text-[11.5px] text-ink-2 cursor-pointer flex-[0_1_auto] min-w-0 max-w-[220px] transition-colors hover:bg-surface-2 hover:border-line hover:text-ink"
+                  :title="remoteCwd || '选择远端工作目录'"
+                >
+                  <Icon icon="lucide:folder" :width="12.5" :height="12.5" class="flex-none" />
+                  <span class="truncate font-mono">{{ remoteCwd || '选择远端目录' }}</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-[11px] h-[11px] opacity-65 flex-none">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+              </Popover>
+
+              <span class="w-[1px] h-3 bg-line-strong mx-[2px]" />
+
+              <Dropdown :menu="remoteAgentMenu" :trigger="['click']" placement="bottomLeft">
+                <button
+                  type="button"
+                  class="inline-flex items-center gap-[5px] h-6 px-2 border border-solid border-transparent rounded-[7px] bg-transparent text-[11.5px] text-ink-2 cursor-pointer flex-none transition-colors hover:bg-surface-2 hover:border-line hover:text-ink"
+                >
+                  <Icon icon="lucide:cpu" :width="12.5" :height="12.5" class="flex-none" />
+                  <span class="max-w-[120px] truncate">{{ currentRemoteAgentLabel }}</span>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-[11px] h-[11px] opacity-65 flex-none">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+              </Dropdown>
+            </template>
+          </template>
+        </template>
         <template #bar-extra="{ isGitRepo: repo }">
           <template v-if="repo">
             <span class="w-[1px] h-3 bg-line-strong mx-[2px]" />

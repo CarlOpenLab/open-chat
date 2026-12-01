@@ -102,6 +102,7 @@ export const store = reactive({
   workspaceReveal: null as { path: string[]; seq: number } | null,
   settingsOpen: false,
   settingsTab: "agents" as string,
+  meshPanelOpen: false,
   botsOpen: false,
   botsInitialMode: "list" as "list" | "create",
   botsInitialBotId: null as string | null,
@@ -887,7 +888,17 @@ export async function start(
   blocks: Block[],
   initialModel?: { configId: string; value: string } | null,
   worktree?: WorktreeLaunchOptions | null,
+  remoteNodeId?: string,
 ) {
+  if (remoteNodeId) {
+    const meta = await api.createRemote(remoteNodeId, agentId, cwd);
+    if (!store.metas[meta.id]) store.metas[meta.id] = meta;
+    if (!store.transcripts[meta.id]) store.transcripts[meta.id] = emptyTranscript();
+    store.lives[meta.id] = { ...idleLive(), status: "ready" };
+    await select(meta.id);
+    if (blocks.length) await send(meta.id, blocks);
+    return meta;
+  }
   const meta =
     worktree?.enabled && (worktree.existingPath || cwd)
       ? worktree.existingPath

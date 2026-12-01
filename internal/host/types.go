@@ -219,6 +219,9 @@ type Meta struct {
 	WorktreeBase   string `json:"worktreeBase,omitempty"`
 	BotID          string `json:"botId,omitempty"`
 	BotName        string `json:"botName,omitempty"`
+	RemoteNodeID   string `json:"remoteNodeId,omitempty"`
+	RemoteNodeName string `json:"remoteNodeName,omitempty"`
+	RemoteConvID   string `json:"remoteConvId,omitempty"`
 	CreatedAt      int64  `json:"createdAt"`
 	UpdatedAt      int64  `json:"updatedAt"`
 	Pinned         bool   `json:"pinned,omitempty"`

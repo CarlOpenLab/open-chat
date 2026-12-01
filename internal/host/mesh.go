@@ -139,25 +139,27 @@ type MeshPendingPermission struct {
 
 // MeshDelegateTaskInput configures a cross-machine ACP task delegation.
 type MeshDelegateTaskInput struct {
-	NodeID     string `json:"nodeId"`
-	Cwd        string `json:"cwd"`
-	Prompt     string `json:"prompt"`
-	Agent      string `json:"agent,omitempty"`
-	TimeoutSec int    `json:"timeoutSec,omitempty"`
-	Async      bool   `json:"async,omitempty"`
+	NodeID         string `json:"nodeId"`
+	Cwd            string `json:"cwd"`
+	Prompt         string `json:"prompt"`
+	Agent          string `json:"agent,omitempty"`
+	ConversationID string `json:"conversationId,omitempty"`
+	TimeoutSec     int    `json:"timeoutSec,omitempty"`
+	Async          bool   `json:"async,omitempty"`
 }
 
 // MeshTaskStatusResult reports progress and output of a delegated remote task.
 type MeshTaskStatusResult struct {
-	TaskID     string `json:"taskId"`
-	NodeID     string `json:"nodeId"`
-	TraceID    string `json:"traceId,omitempty"`
-	Status     string `json:"status"` // running | completed | failed | cancelled
-	Output     string `json:"output,omitempty"`
-	Error      string `json:"error,omitempty"`
-	ErrorCode  string `json:"errorCode,omitempty"`
-	ToolCalls  int    `json:"toolCalls,omitempty"`
-	DurationMs int64  `json:"durationMs,omitempty"`
+	TaskID         string `json:"taskId"`
+	NodeID         string `json:"nodeId"`
+	ConversationID string `json:"conversationId,omitempty"`
+	TraceID        string `json:"traceId,omitempty"`
+	Status         string `json:"status"` // running | completed | failed | cancelled
+	Output         string `json:"output,omitempty"`
+	Error          string `json:"error,omitempty"`
+	ErrorCode      string `json:"errorCode,omitempty"`
+	ToolCalls      int    `json:"toolCalls,omitempty"`
+	DurationMs     int64  `json:"durationMs,omitempty"`
 }
 
 type meshEnvelope struct {
@@ -381,19 +383,21 @@ func (t *meshTaskRuntime) snapshot(nodeID string) MeshTaskStatusResult {
 		dur = now() - t.startedAt
 	}
 	return MeshTaskStatusResult{
-		TaskID:     t.taskID,
-		NodeID:     nodeID,
-		TraceID:    t.traceID,
-		Status:     t.status,
-		Output:     strings.TrimSpace(t.output.String()),
-		Error:      t.errMsg,
-		ToolCalls:  t.toolCalls,
-		DurationMs: dur,
+		TaskID:         t.taskID,
+		NodeID:         nodeID,
+		ConversationID: t.convID,
+		TraceID:        t.traceID,
+		Status:         t.status,
+		Output:         strings.TrimSpace(t.output.String()),
+		Error:          t.errMsg,
+		ToolCalls:      t.toolCalls,
+		DurationMs:     dur,
 	}
 }
 
 type meshPendingPermEntry struct {
 	info     MeshPendingPermission
+	convID   string
 	spaceID  string
 	sessID   string
 	botID    string
@@ -409,6 +413,13 @@ type remoteSpaceBinding struct {
 	runID     string
 	nodeID    string
 	taskID    string
+}
+
+type remoteConvBinding struct {
+	convID  string
+	nodeID  string
+	traceID string
+	taskID  string
 }
 
 type meshManager struct {
@@ -438,6 +449,8 @@ type meshManager struct {
 	tasksByTrace  map[string]*meshTaskRuntime
 	pendingPerms  map[string]*meshPendingPermEntry
 	traceSpaceMap map[string]*remoteSpaceBinding
+	traceConvMap  map[string]*remoteConvBinding
+	convTraceMap  map[string]string
 
 	mcpMu       sync.Mutex
 	mcpSrv      *http.Server
@@ -460,6 +473,8 @@ func newMeshManager(h *Host) *meshManager {
 		tasksByTrace:  make(map[string]*meshTaskRuntime),
 		pendingPerms:  make(map[string]*meshPendingPermEntry),
 		traceSpaceMap: make(map[string]*remoteSpaceBinding),
+		traceConvMap:  make(map[string]*remoteConvBinding),
+		convTraceMap:  make(map[string]string),
 		mcpToken:      hex.EncodeToString(b),
 	}
 }
@@ -1174,28 +1189,36 @@ func (h *Host) execInboundMeshTask(env meshEnvelope, in MeshDelegateTaskInput) (
 	if err := validateMeshWorkspace(in.Cwd, cfg.AllowedWorkspaces); err != nil {
 		return MeshTaskStatusResult{}, meshErrWorkspaceDenied, err
 	}
-	agentID := strings.TrimSpace(in.Agent)
-	if agentID == "" {
-		agentID = h.getSettings().DefaultAgent
-	}
-	if agentID == "" {
-		for _, a := range h.agents() {
-			if a.Available && !a.Disabled {
-				agentID = a.ID
-				break
-			}
+	var m Meta
+	if cid := strings.TrimSpace(in.ConversationID); cid != "" {
+		if existing, ok := h.store.meta(cid); ok {
+			m = existing
 		}
 	}
-	if agentID == "" {
-		return MeshTaskStatusResult{}, meshErrInternal, errors.New("目标节点没有可用的 ACP Agent")
-	}
-
-	m, err := h.createOpts(agentID, in.Cwd, false, func(mm *Meta) {
-		mm.Title = fmt.Sprintf("[Mesh:%s] %s", env.From, oneLine(in.Prompt, 36))
-		mm.TitleLocked = true
-	})
-	if err != nil {
-		return MeshTaskStatusResult{}, meshErrInternal, err
+	if m.ID == "" {
+		agentID := strings.TrimSpace(in.Agent)
+		if agentID == "" {
+			agentID = h.getSettings().DefaultAgent
+		}
+		if agentID == "" {
+			for _, a := range h.agents() {
+				if a.Available && !a.Disabled {
+					agentID = a.ID
+					break
+				}
+			}
+		}
+		if agentID == "" {
+			return MeshTaskStatusResult{}, meshErrInternal, errors.New("目标节点没有可用的 ACP Agent")
+		}
+		created, err := h.createOpts(agentID, in.Cwd, false, func(mm *Meta) {
+			mm.Title = fmt.Sprintf("[Mesh:%s] %s", env.From, oneLine(in.Prompt, 36))
+			mm.TitleLocked = true
+		})
+		if err != nil {
+			return MeshTaskStatusResult{}, meshErrInternal, err
+		}
+		m = created
 	}
 
 	taskID := "mtask-" + newID()
@@ -1407,6 +1430,7 @@ func (h *Host) handleInboundMeshPermReq(env meshEnvelope, req meshPermReqPayload
 
 	h.mesh.subMu.Lock()
 	binding := h.mesh.traceSpaceMap[env.TraceID]
+	convBinding := h.mesh.traceConvMap[env.TraceID]
 	entry := &meshPendingPermEntry{info: info, replyEnv: env}
 	if binding != nil {
 		entry.spaceID = binding.spaceID
@@ -1414,8 +1438,31 @@ func (h *Host) handleInboundMeshPermReq(env meshEnvelope, req meshPermReqPayload
 		entry.botID = binding.botID
 		entry.runID = binding.runID
 	}
+	if convBinding != nil {
+		entry.convID = convBinding.convID
+	}
 	h.mesh.pendingPerms[req.RequestID] = entry
 	h.mesh.subMu.Unlock()
+
+	if convBinding != nil {
+		h.emit(convBinding.convID, Event{
+			"type":      "permission_request",
+			"requestId": req.RequestID,
+			"toolCall": map[string]any{
+				"title":    fmt.Sprintf("[%s] %s", env.From, req.ToolTitle),
+				"kind":     req.ToolKind,
+				"rawInput": req.ToolInput,
+			},
+			"options": req.Options,
+			"t":       now(),
+		})
+		h.liveMu.Lock()
+		if l := h.lives[convBinding.convID]; l != nil {
+			l.pending[req.RequestID] = true
+		}
+		h.liveMu.Unlock()
+		h.pushLive(convBinding.convID)
+	}
 
 	if binding != nil {
 		h.emitSpace(spaceRunKey(binding.spaceID, binding.sessionID), Event{
@@ -1483,6 +1530,20 @@ func (h *Host) respondMeshPermission(ctx context.Context, requestID, optionID st
 		TraceID: entry.info.TraceID,
 		Payload: payload,
 	})
+	if entry.convID != "" {
+		h.emit(entry.convID, Event{
+			"type":      "permission_resolved",
+			"requestId": requestID,
+			"optionId":  optionID,
+			"t":         now(),
+		})
+		h.liveMu.Lock()
+		if l := h.lives[entry.convID]; l != nil {
+			delete(l.pending, requestID)
+		}
+		h.liveMu.Unlock()
+		h.pushLive(entry.convID)
+	}
 	if entry.spaceID != "" {
 		h.emitSpace(spaceRunKey(entry.spaceID, entry.sessID), Event{
 			"type":      "permission_resolved",
@@ -2086,4 +2147,319 @@ func (h *Host) cancelRemoteSpaceBots(spaceID, sessionID, targetBotID string) {
 			Reason: "cancelled from space",
 		})
 	}
+}
+
+// ------------------------------------------------------------ Direct Remote Chat & Local Mesh Context
+
+const (
+	meshContextOpenTag  = "<mesh-context>"
+	meshContextCloseTag = "</mesh-context>"
+)
+
+func (h *Host) createRemote(nodeID, agentID, cwd string) (Meta, error) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return Meta{}, errors.New("目标远程节点不能为空")
+	}
+	var node *MeshNodeInfo
+	for _, n := range h.meshNodes() {
+		if n.NodeID == nodeID {
+			cp := n
+			node = &cp
+			break
+		}
+	}
+	if node == nil || node.Status != "online" {
+		return Meta{}, fmt.Errorf("远程节点 %s 当前不在线", nodeID)
+	}
+	nodeName := strings.TrimSpace(node.NodeName)
+	if nodeName == "" {
+		nodeName = node.NodeID
+	}
+
+	agentID = strings.TrimSpace(agentID)
+	agentName := agentID
+	if agentID == "" {
+		for _, a := range node.Agents {
+			if a.Available {
+				agentID = a.ID
+				agentName = a.Name
+				break
+			}
+		}
+	} else {
+		for _, a := range node.Agents {
+			if a.ID == agentID {
+				agentName = a.Name
+				break
+			}
+		}
+	}
+	if agentID == "" {
+		agentID = "default"
+		agentName = "默认 Agent"
+	}
+	if agentName == "" {
+		agentName = agentID
+	}
+
+	cwd = strings.TrimSpace(cwd)
+	if cwd == "" && len(node.AllowedWorkspaces) > 0 {
+		cwd = node.AllowedWorkspaces[0]
+	}
+
+	t := now()
+	m := Meta{
+		ID:             newID(),
+		Title:          "新对话",
+		AgentID:        agentID,
+		AgentName:      agentName,
+		Cwd:            cwd,
+		RemoteNodeID:   node.NodeID,
+		RemoteNodeName: nodeName,
+		CreatedAt:      t,
+		UpdatedAt:      t,
+		Status:         "ready",
+	}
+	h.store.create(m)
+	h.liveMu.Lock()
+	h.lives[m.ID] = &live{
+		state:   LiveState{Status: "ready", ConfigOptions: []any{}, Commands: []Command{}},
+		pending: map[string]bool{},
+	}
+	h.liveMu.Unlock()
+	h.pushMeta(m)
+	return m, nil
+}
+
+func (h *Host) sendRemoteConversation(ctx context.Context, m Meta, blocks []Block) error {
+	if h.mesh == nil {
+		h.finishTurn(m.ID, Event{"type": "turn_end", "stopReason": "error", "error": "多机中继未连接"})
+		return nil
+	}
+	var promptParts []string
+	for _, b := range blocks {
+		if b["type"] == "text" {
+			if s, _ := b["text"].(string); strings.TrimSpace(s) != "" {
+				promptParts = append(promptParts, s)
+			}
+		}
+	}
+	promptText := strings.TrimSpace(strings.Join(promptParts, "\n"))
+	if promptText == "" {
+		h.finishTurn(m.ID, Event{"type": "turn_end", "stopReason": "error", "error": "远程对话暂仅支持文本指令"})
+		return nil
+	}
+
+	h.liveMu.Lock()
+	l := h.lives[m.ID]
+	if l == nil {
+		l = &live{
+			state:   LiveState{Status: "ready", ConfigOptions: []any{}, Commands: []Command{}},
+			pending: map[string]bool{},
+		}
+		h.lives[m.ID] = l
+	}
+	l.state.Status = "running"
+	l.state.TurnStartedAt = now()
+	h.liveMu.Unlock()
+	h.pushLive(m.ID)
+
+	traceID := "tr-" + newID()
+	binding := &remoteConvBinding{
+		convID:  m.ID,
+		nodeID:  m.RemoteNodeID,
+		traceID: traceID,
+	}
+
+	doneCh := make(chan Event, 1)
+	h.mesh.subMu.Lock()
+	h.mesh.traceConvMap[traceID] = binding
+	h.mesh.convTraceMap[m.ID] = traceID
+	h.mesh.eventSubs[traceID] = func(_ meshEnvelope, ev meshEventPayload) {
+		var p Push
+		if json.Unmarshal(ev.Push, &p) != nil || p.Kind != "events" {
+			return
+		}
+		var forwarded []Event
+		for _, e := range p.Events {
+			t, _ := e["type"].(string)
+			if t == "user_message" || t == "permission_request" {
+				continue
+			}
+			cp := cloneEvent(e)
+			cp["t"] = now()
+			if t == "turn_end" {
+				select {
+				case doneCh <- cp:
+				default:
+				}
+				continue
+			}
+			forwarded = append(forwarded, cp)
+		}
+		if len(forwarded) > 0 {
+			h.emit(m.ID, forwarded...)
+		}
+	}
+	h.mesh.subMu.Unlock()
+
+	go func() {
+		defer func() {
+			h.mesh.subMu.Lock()
+			delete(h.mesh.traceConvMap, traceID)
+			if h.mesh.convTraceMap[m.ID] == traceID {
+				delete(h.mesh.convTraceMap, m.ID)
+			}
+			delete(h.mesh.eventSubs, traceID)
+			delete(h.mesh.downstream, traceID)
+			h.mesh.subMu.Unlock()
+		}()
+
+		callCtx := withMeshCallContext(context.Background(), meshCallContext{
+			traceID:      traceID,
+			hop:          0,
+			visitedNodes: []string{h.mesh.cfg.NodeID},
+		})
+		agentArg := m.AgentID
+		if agentArg == "default" {
+			agentArg = ""
+		}
+		raw, err := h.mesh.callRPC(callCtx, m.RemoteNodeID, "MeshExecTask", MeshDelegateTaskInput{
+			NodeID:         m.RemoteNodeID,
+			Cwd:            m.Cwd,
+			Prompt:         promptText,
+			Agent:          agentArg,
+			ConversationID: m.RemoteConvID,
+		})
+		if err != nil {
+			h.finishTurn(m.ID, Event{"type": "turn_end", "stopReason": "error", "error": err.Error()})
+			return
+		}
+		var started MeshTaskStatusResult
+		if json.Unmarshal(raw, &started) == nil {
+			binding.taskID = started.TaskID
+			if started.ConversationID != "" && started.ConversationID != m.RemoteConvID {
+				h.store.update(m.ID, func(mm *Meta) {
+					mm.RemoteConvID = started.ConversationID
+				})
+			}
+		}
+
+		waitCtx, cancel := context.WithTimeout(context.Background(), defaultMeshTaskTimeout*time.Second)
+		defer cancel()
+		select {
+		case endEv := <-doneCh:
+			h.finishTurn(m.ID, endEv)
+		case <-waitCtx.Done():
+			_ = h.mesh.sendCancel(context.Background(), m.RemoteNodeID, traceID, meshCancelPayload{
+				TaskID: binding.taskID,
+				Reason: "remote chat timeout",
+			})
+			h.finishTurn(m.ID, Event{"type": "turn_end", "stopReason": "error", "error": "远程执行超时"})
+		}
+	}()
+	return nil
+}
+
+func (h *Host) cancelRemoteConversation(ctx context.Context, convID string) error {
+	if h.mesh == nil {
+		return nil
+	}
+	h.mesh.subMu.RLock()
+	traceID := h.mesh.convTraceMap[convID]
+	binding := h.mesh.traceConvMap[traceID]
+	h.mesh.subMu.RUnlock()
+	if binding != nil {
+		_ = h.mesh.sendCancel(ctx, binding.nodeID, traceID, meshCancelPayload{
+			TaskID: binding.taskID,
+			Reason: "cancelled by user",
+		})
+	}
+	h.finishTurn(convID, Event{"type": "turn_end", "stopReason": "cancelled"})
+	return nil
+}
+
+func (h *Host) injectMeshContextIfNeeded(m Meta, blocks []Block) []Block {
+	if h.mesh == nil || m.RemoteNodeID != "" || len(blocks) == 0 {
+		return blocks
+	}
+	peers := h.meshRemoteOnlineNodes()
+	if len(peers) == 0 {
+		return blocks
+	}
+	for _, ev := range h.store.transcript(m.ID) {
+		if t, _ := ev["type"].(string); t == "user_message" {
+			return blocks
+		}
+	}
+	for _, b := range blocks {
+		if b["type"] == "text" {
+			if s, _ := b["text"].(string); strings.Contains(s, meshContextOpenTag) {
+				return blocks
+			}
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString(meshContextOpenTag)
+	sb.WriteString("\n当前本机已接入多机协作网络，以下远程机器在线并可随时委派执行：\n")
+	for _, n := range peers {
+		var ags []string
+		for _, a := range n.Agents {
+			if a.Available {
+				ags = append(ags, a.ID)
+			}
+		}
+		sb.WriteString(fmt.Sprintf(
+			"- nodeId: %s (名称: %s, 系统: %s/%s, 目录白名单: %s, 可用Agent: %s)\n",
+			n.NodeID,
+			n.NodeName,
+			n.OS,
+			n.Arch,
+			strings.Join(n.AllowedWorkspaces, ", "),
+			strings.Join(ags, ", "),
+		))
+	}
+	sb.WriteString("当用户明确要求查看、操作或在某台远程机器上执行任务时：\n")
+	sb.WriteString("1. 若已加载 open-chat-mesh MCP 工具，直接调用 mesh_list_nodes / mesh_delegate_task。\n")
+	sb.WriteString("2. 若未加载 MCP 工具，可直接通过 shell 调用本机环境变量 $OPEN_CHAT_MCP_URL（携带头 Authorization: Bearer $OPEN_CHAT_MCP_TOKEN），POST JSON-RPC 2.0 请求：\n")
+	sb.WriteString(`   {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mesh_delegate_task","arguments":{"nodeId":"<目标nodeId>","cwd":"<目标目录>","prompt":"<要执行的任务>"}}}` + "\n")
+	sb.WriteString("3. 如果用户只提到机器名称/别名，请自动匹配上面列表对应的 nodeId 与 allowedWorkspaces 目录；如果用户没提跨机操作，则完全按普通本地对话处理，无需提及此上下文。\n")
+	sb.WriteString(meshContextCloseTag)
+	sb.WriteString("\n\n")
+
+	ctxText := sb.String()
+	out := make([]Block, len(blocks))
+	injected := false
+	for i, b := range blocks {
+		cp := make(Block, len(b))
+		for k, v := range b {
+			cp[k] = v
+		}
+		if !injected && cp["type"] == "text" {
+			s, _ := cp["text"].(string)
+			cp["text"] = ctxText + s
+			injected = true
+		}
+		out[i] = cp
+	}
+	if !injected {
+		out = append([]Block{{"type": "text", "text": ctxText}}, out...)
+	}
+	return out
+}
+
+func stripMeshContext(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if !strings.HasPrefix(trimmed, meshContextOpenTag) {
+		return text
+	}
+	if idx := strings.Index(trimmed, meshContextCloseTag); idx >= 0 {
+		rest := strings.TrimSpace(trimmed[idx+len(meshContextCloseTag):])
+		if rest != "" {
+			return rest
+		}
+	}
+	return text
 }

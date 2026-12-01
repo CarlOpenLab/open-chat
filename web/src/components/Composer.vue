@@ -56,8 +56,10 @@ const props = defineProps<{
   queuedMessages?: QueuedMessage[];
   /** Highlight the git branch selector as the base branch for a new Worktree. */
   worktreeMode?: boolean;
-  /** Hide the working-directory and git-branch chips (used by Bot conversations). */
+  /** Hide the working-directory and git-branch chips (used by Bot or remote conversations). */
   hideCwd?: boolean;
+  /** Hide the local permission selector (used by remote conversations). */
+  hidePermission?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -1296,9 +1298,10 @@ defineExpose({ addFiles });
       </div>
     </div>
 
-    <!-- Below Sender: Permission Select (downward), Directory, and Git Branch -->
+    <!-- Below Sender: Optional Machine Slot, Permission Select, Directory, and Git Branch -->
     <div class="flex items-center gap-1 px-[6px] pt-2 h-8 flex-nowrap overflow-hidden">
-      <Dropdown :menu="permissionMenu" :trigger="['click']" placement="bottomLeft" :disabled="isPi">
+      <slot name="bar-start" />
+      <Dropdown v-if="!hidePermission" :menu="permissionMenu" :trigger="['click']" placement="bottomLeft" :disabled="isPi">
         <Tooltip :title="isPi ? 'Pi 仅支持完全访问模式' : '选择权限模式'" :mouse-enter-delay="0.35">
           <button
             class="inline-flex items-center gap-[5px] h-6 px-2 border border-solid border-transparent rounded-[7px] bg-transparent text-[11.5px] flex-none transition-colors duration-140"

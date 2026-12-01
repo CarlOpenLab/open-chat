@@ -721,6 +721,16 @@ function renderConvLabel(item: ConversationItemType, inBotGroup = false) {
             )
           : null,
         inBotGroup && m.pinned ? h(PushpinFilled, { class: "text-[10px] text-ink-3 flex-none" }) : null,
+        m.remoteNodeId
+          ? h(
+              "span",
+              {
+                class: "inline-flex items-center px-[4px] h-[14px] rounded-[4px] bg-hover text-ok text-[9.5px] fw-560 leading-none flex-none font-mono",
+                title: `远程节点：${m.remoteNodeName || m.remoteNodeId}`,
+              },
+              `@${m.remoteNodeId}`,
+            )
+          : null,
         h("span", { class: "conv-agent" }, m.agentName),
         showDirTag ? h("span", { class: "conv-sep" }, "·") : null,
         showDirTag
@@ -986,6 +996,11 @@ const avatarMenu = computed(() => ({
 }));
 
 const needsNode = computed(() => Boolean(store.boot?.nodeError));
+const meshConnected = computed(() => Boolean(store.meshStatus?.connected));
+const remoteOnlinePeers = computed(() =>
+  (store.meshNodes ?? []).filter((n) => n.status === "online" && n.nodeId !== store.meshStatus?.nodeId),
+);
+const meshPendingCount = computed(() => store.meshPendingPerms.length);
 const bots = computed(() => store.settings?.bots ?? []);
 const expandedBotIds = ref<Set<string>>(new Set());
 const botSearch = ref("");
@@ -2169,6 +2184,36 @@ async function confirmDeleteSpaceSession() {
         <input id="avatar-file-input" type="file" accept="image/*" hidden @change="onAvatarPick" />
 
         <span class="flex-1" />
+
+        <Tooltip
+          :title="
+            meshPendingCount > 0
+              ? `远程节点（${meshPendingCount} 条待确认权限）`
+              : meshConnected
+                ? `远程节点（${remoteOnlinePeers.length} 台在线）`
+                : '远程节点（未连接）'
+          "
+          :mouse-enter-delay="0.35"
+        >
+          <button
+            class="relative inline-flex items-center justify-center gap-1 min-w-7 h-7 px-1.5 rounded-[8px] border border-solid border-transparent bg-transparent text-ink-3 cursor-pointer transition-all duration-140 ease-oc hover:bg-hover hover:border-line hover:text-ink active:scale-[0.94]"
+            aria-label="远程节点"
+            @click="store.meshPanelOpen = true"
+          >
+            <Icon icon="lucide:network" :width="15" :height="15" />
+            <span v-if="remoteOnlinePeers.length > 0" class="text-[11px] font-mono text-ink-2 leading-none">
+              {{ remoteOnlinePeers.length }}
+            </span>
+            <span
+              v-if="meshPendingCount > 0"
+              class="absolute top-[3px] right-[3px] w-[6px] h-[6px] rounded-full bg-warn animate-oc-pulse"
+            />
+            <span
+              v-else-if="meshConnected"
+              class="absolute top-[3px] right-[3px] w-[5.5px] h-[5.5px] rounded-full bg-ok"
+            />
+          </button>
+        </Tooltip>
 
         <Tooltip :title="`设置 (${isMac ? '⌘' : 'Ctrl'} ,)`" :mouse-enter-delay="0.35">
           <button

@@ -155,6 +155,11 @@ func (a *API) Create(agentID, cwd string) (Meta, error) {
 	return m, nil
 }
 
+// CreateRemote starts a conversation bound to an online remote mesh node.
+func (a *API) CreateRemote(nodeID, agentID, cwd string) (Meta, error) {
+	return a.h.createRemote(nodeID, agentID, cwd)
+}
+
 // CreateWorktree creates an isolated git worktree for repoDir and starts a new
 // conversation rooted in that worktree. When detach is true, no new branch is
 // created: an unchecked-out local baseBranch is checked out directly, otherwise
@@ -226,6 +231,9 @@ func (a *API) Send(ctx context.Context, id string, blocks []Block) error {
 
 // Cancel stops the running turn.
 func (a *API) Cancel(ctx context.Context, id string) error {
+	if m, ok := a.h.store.meta(id); ok && m.RemoteNodeID != "" {
+		return a.h.cancelRemoteConversation(context.WithoutCancel(ctx), id)
+	}
 	if a.h.liveState(id).Status != "running" {
 		return nil
 	}
@@ -234,6 +242,9 @@ func (a *API) Cancel(ctx context.Context, id string) error {
 
 // Respond answers a permission request; an empty optionID dismisses it.
 func (a *API) Respond(ctx context.Context, id, requestID, optionID string) error {
+	if a.h.hasPendingMeshPermission(requestID) {
+		return a.h.respondMeshPermission(context.WithoutCancel(ctx), requestID, optionID)
+	}
 	params := map[string]any{"requestId": requestID}
 	if optionID != "" {
 		params["optionId"] = optionID

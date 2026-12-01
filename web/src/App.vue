@@ -7,6 +7,7 @@ import AppSidebar from "./components/AppSidebar.vue";
 import BotsDialog from "./components/BotsDialog.vue";
 import BotWelcome from "./components/BotWelcome.vue";
 import ChatView from "./components/ChatView.vue";
+import MeshPanelDialog from "./components/MeshPanelDialog.vue";
 import NewChat from "./components/NewChat.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import SpaceDialog from "./components/SpaceDialog.vue";
@@ -14,7 +15,7 @@ import SpaceView from "./components/SpaceView.vue";
 import SpaceWelcome from "./components/SpaceWelcome.vue";
 import WorkspacePanel from "./components/WorkspacePanel.vue";
 import { api, inApp } from "./api";
-import { activeWorkspaceCwd, dispose, init, isDark, newConversation, openWorkspaceFile, store, themeBackground } from "./store";
+import { activeWorkspaceCwd, dispose, init, isDark, newConversation, openWorkspaceFile, respondMeshPermission, store, themeBackground } from "./store";
 import { antdThemeFor } from "./theme";
 
 const theme = computed(() => antdThemeFor(isDark.value, themeBackground.value === "solid"));
@@ -223,8 +224,58 @@ onBeforeUnmount(() => {
                 />
               </main>
               <SettingsDialog v-model:open="store.settingsOpen" />
+              <MeshPanelDialog v-model:open="store.meshPanelOpen" />
               <BotsDialog v-model:open="store.botsOpen" />
               <SpaceDialog v-model:open="store.spaceDialogOpen" />
+
+              <!-- Global floating cross-machine permission approval card -->
+              <div
+                v-if="store.meshPendingPerms.length > 0 && !store.meshPanelOpen"
+                class="fixed right-4 bottom-4 z-[1900] w-[360px] max-w-[calc(100vw-32px)] rounded-[12px] bg-modal border border-solid border-warn/50 shadow-pop p-3 flex flex-col gap-2"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[12px] fw-600 text-warn">远程节点权限确认 ({{ store.meshPendingPerms.length }})</span>
+                  <button
+                    type="button"
+                    class="border-0 bg-transparent text-[11px] text-ink-3 cursor-pointer hover:text-ink"
+                    @click="store.meshPanelOpen = true"
+                  >
+                    打开面板
+                  </button>
+                </div>
+                <div
+                  v-for="p in store.meshPendingPerms.slice(0, 2)"
+                  :key="p.requestId"
+                  class="rounded-[8px] bg-hover border border-solid border-line p-2 flex flex-col gap-1.5"
+                >
+                  <div class="text-[12px] fw-560 text-ink truncate">
+                    @{{ p.fromNode }} · {{ p.toolTitle || p.toolKind || '请求执行操作' }}
+                  </div>
+                  <div class="flex items-center justify-end gap-1.5 flex-wrap">
+                    <button
+                      v-for="opt in p.options ?? []"
+                      :key="opt.optionId"
+                      type="button"
+                      class="h-6 px-2.5 rounded-[6px] border border-solid text-[11px] cursor-pointer"
+                      :class="
+                        opt.kind?.includes('allow')
+                          ? 'border-ink-solid bg-ink-solid text-ink-inv'
+                          : 'border-line-strong bg-modal text-ink-2 hover:text-ink'
+                      "
+                      @click="respondMeshPermission(p.requestId, opt.optionId)"
+                    >
+                      {{ opt.name }}
+                    </button>
+                    <button
+                      type="button"
+                      class="h-6 px-2 rounded-[6px] border border-solid border-line bg-modal text-[11px] text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
+                      @click="respondMeshPermission(p.requestId, '')"
+                    >
+                      拒绝
+                    </button>
+                  </div>
+                </div>
+              </div>
             </template>
 
             <div

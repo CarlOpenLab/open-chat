@@ -494,6 +494,24 @@ func (h *Host) connect(ctx context.Context, id string) (LiveState, error) {
 	if !ok {
 		return LiveState{}, errors.New("对话不存在")
 	}
+	if m.RemoteNodeID != "" {
+		h.liveMu.Lock()
+		l, ok := h.lives[id]
+		if !ok {
+			l = &live{
+				state:   LiveState{Status: "ready", ConfigOptions: []any{}, Commands: []Command{}},
+				pending: map[string]bool{},
+			}
+			h.lives[id] = l
+		} else if l.state.Status == "idle" || l.state.Status == "error" {
+			l.state.Status = "ready"
+			l.state.Error = ""
+		}
+		st := l.state
+		h.liveMu.Unlock()
+		h.pushLive(id)
+		return st, nil
+	}
 	h.liveMu.Lock()
 	if l, ok := h.lives[id]; ok {
 		if l.connecting != nil {
@@ -716,6 +734,9 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 		return errors.New("上一轮还没结束，先停止它或等它完成")
 	}
 	blocks = h.injectBotContextIfNeeded(m, blocks)
+	if m.RemoteNodeID == "" {
+		blocks = h.injectMeshContextIfNeeded(m, blocks)
+	}
 	text := ""
 	for _, b := range blocks {
 		if b["type"] == "text" {
@@ -725,7 +746,7 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 	}
 	h.emit(id, Event{"type": "user_message", "id": newID(), "blocks": blocks, "t": now()})
 	first := m.Preview == ""
-	displayText := stripBotContext(text)
+	displayText := stripMeshContext(stripBotContext(text))
 	fallbackPreview := ""
 	if strings.TrimSpace(displayText) == "" && len(blocks) > 0 {
 		fallbackPreview = "[图片]"
@@ -752,6 +773,10 @@ func (h *Host) send(ctx context.Context, id string, blocks []Block) error {
 		}
 	})
 	h.pushMeta(m)
+
+	if m.RemoteNodeID != "" {
+		return h.sendRemoteConversation(ctx, m, blocks)
+	}
 
 	if _, err := h.connect(context.WithoutCancel(ctx), id); err != nil {
 		h.emit(id, Event{"type": "turn_end", "stopReason": "error", "error": err.Error(), "t": now()})

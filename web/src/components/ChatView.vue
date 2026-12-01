@@ -206,11 +206,16 @@ function onRailItemSelect(id: string | number) {
 }
 
 function stripBotContextText(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("<bot-context>")) return raw;
-  const end = trimmed.indexOf("</bot-context>");
-  if (end === -1) return raw;
-  return trimmed.slice(end + "</bot-context>".length).trim() || raw;
+  let cur = raw.trim();
+  if (cur.startsWith("<mesh-context>")) {
+    const end = cur.indexOf("</mesh-context>");
+    if (end !== -1) cur = cur.slice(end + "</mesh-context>".length).trim();
+  }
+  if (cur.startsWith("<bot-context>")) {
+    const end = cur.indexOf("</bot-context>");
+    if (end !== -1) cur = cur.slice(end + "</bot-context>".length).trim();
+  }
+  return cur || raw;
 }
 
 function openBotSettings() {
@@ -652,6 +657,13 @@ async function changeDir(path: string) {
               <span>{{ meta.agentName }}</span>
             </span>
 
+            <Tooltip v-if="meta.remoteNodeId" :title="`正在远程节点 @${meta.remoteNodeId} 上执行`" :mouse-enter-delay="0.35">
+              <span class="inline-flex items-center gap-[5px] h-[22px] px-2 rounded-full bg-hover border border-solid border-line text-[11px] fw-540 text-ok flex-none font-mono no-drag">
+                <span class="w-[5px] h-[5px] rounded-full bg-ok" />
+                <span class="max-w-[140px] truncate">{{ meta.remoteNodeName || meta.remoteNodeId }}</span>
+              </span>
+            </Tooltip>
+
             <Tooltip v-if="meta.botId" :title="`由 Bot「${botDisplayName}」驱动 · 点击管理 Bots`" :mouse-enter-delay="0.35">
               <button
                 type="button"
@@ -663,13 +675,14 @@ async function changeDir(path: string) {
               </button>
             </Tooltip>
 
-            <Tooltip v-if="!meta.worktree && !meta.botId && meta.cwd" :title="`在文件夹中显示：${meta.cwd}`" :mouse-enter-delay="0.4">
+            <Tooltip v-if="!meta.worktree && !meta.botId && meta.cwd" :title="meta.remoteNodeId ? `远端目录：${meta.cwd}` : `在文件夹中显示：${meta.cwd}`" :mouse-enter-delay="0.4">
               <button
-                class="oc-cwd-chip inline-flex items-center gap-[5px] h-[22px] px-[7px] rounded-[6px] border-0 bg-transparent text-[11px] text-ink-3 max-w-[240px] min-w-0 flex-[0_1_auto] cursor-pointer font-mono transition-colors duration-140 hover:bg-hover hover:text-ink-2 no-drag"
-                @click="reveal"
+                class="oc-cwd-chip inline-flex items-center gap-[5px] h-[22px] px-[7px] rounded-[6px] border-0 bg-transparent text-[11px] text-ink-3 max-w-[240px] min-w-0 flex-[0_1_auto] font-mono transition-colors duration-140 no-drag"
+                :class="meta.remoteNodeId ? 'cursor-default' : 'cursor-pointer hover:bg-hover hover:text-ink-2'"
+                @click="!meta.remoteNodeId && reveal()"
               >
                 <FolderOpenOutlined />
-                <span class="oc-cwd-text truncate">{{ shortCwd }}</span>
+                <span class="oc-cwd-text truncate">{{ meta.remoteNodeId ? meta.cwd : shortCwd }}</span>
               </button>
             </Tooltip>
           </div>
@@ -879,8 +892,9 @@ async function changeDir(path: string) {
             :agent-id="meta.agentId"
             :agent-name="meta.agentName"
             :cwd="meta.cwd"
-            :cwd-locked="turns.length > 0"
-            :hide-cwd="Boolean(meta.botId)"
+            :cwd-locked="turns.length > 0 || Boolean(meta.remoteNodeId)"
+            :hide-cwd="Boolean(meta.botId || meta.remoteNodeId)"
+            :hide-permission="Boolean(meta.remoteNodeId)"
             :sending="running"
             :disabled="live.status === 'connecting'"
             :pending-perms="pendingPerms"

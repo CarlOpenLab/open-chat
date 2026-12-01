@@ -36,8 +36,16 @@ const emit = defineEmits<{ retry: [blocks: Block[]] }>();
 const text = computed(() => answerText(props.turn));
 const userBlocks = computed(() => props.turn.user?.blocks ?? []);
 const userPrompt = computed(() => userText(userBlocks.value));
+function stripMeshContextText(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("<mesh-context>")) return raw;
+  const end = trimmed.indexOf("</mesh-context>");
+  if (end === -1) return raw;
+  return trimmed.slice(end + "</mesh-context>".length).trim();
+}
+
 const parsedBotPrompt = computed(() => {
-  const raw = userPrompt.value;
+  const raw = stripMeshContextText(userPrompt.value);
   const trimmed = raw.trim();
   if (!trimmed.startsWith("<bot-context>")) {
     return { context: "", task: raw };
@@ -47,7 +55,7 @@ const parsedBotPrompt = computed(() => {
     return { context: "", task: raw };
   }
   const context = trimmed.slice("<bot-context>".length, end).trim();
-  const task = trimmed.slice(end + "</bot-context>".length).trim();
+  const task = stripMeshContextText(trimmed.slice(end + "</bot-context>".length).trim());
   return { context, task };
 });
 const displayUserPrompt = computed(() => parsedBotPrompt.value.task || userPrompt.value);

@@ -309,6 +309,9 @@ export interface Meta {
   worktreeBase?: string;
   botId?: string;
   botName?: string;
+  remoteNodeId?: string;
+  remoteNodeName?: string;
+  remoteConvId?: string;
   createdAt: number;
   updatedAt: number;
   pinned?: boolean;
