@@ -180,6 +180,33 @@ func TestCodeBuddyEnvCompatibility(t *testing.T) {
 	}
 }
 
+func TestPiEnvUsesResolvedExecutable(t *testing.T) {
+	h := &Host{envLoaded: true, env: []string{"PATH=/usr/bin"}}
+	resolved := filepath.Join("opt", "pi")
+
+	// Default Pi preset: `npx -y pi-acp` bridging the local pi CLI. pi-acp
+	// must be told the resolved executable, not its Windows `pi.cmd` default.
+	got := h.effectiveAgentEnv(AgentInfo{ID: "pi", Command: "npx", Probe: "pi", Resolved: resolved})
+	if got["PI_ACP_PI_COMMAND"] != resolved {
+		t.Fatalf("PI_ACP_PI_COMMAND = %q, want %q", got["PI_ACP_PI_COMMAND"], resolved)
+	}
+
+	// Explicit env overrides still take precedence.
+	got = h.effectiveAgentEnv(AgentInfo{
+		ID: "pi", Command: "npx", Probe: "pi", Resolved: resolved,
+		Env: map[string]string{"PI_ACP_PI_COMMAND": "/custom/pi"},
+	})
+	if got["PI_ACP_PI_COMMAND"] != "/custom/pi" {
+		t.Fatalf("override PI_ACP_PI_COMMAND = %q, want /custom/pi", got["PI_ACP_PI_COMMAND"])
+	}
+
+	// A user-overridden Pi command is not the pi-acp bridge, so leave it alone.
+	got = h.effectiveAgentEnv(AgentInfo{ID: "pi", Command: "my-pi-acp", Probe: "my-pi-acp", Resolved: "/bin/my-pi-acp"})
+	if _, ok := got["PI_ACP_PI_COMMAND"]; ok {
+		t.Fatalf("custom Pi command should not set PI_ACP_PI_COMMAND: %#v", got)
+	}
+}
+
 func TestCreateWithoutWorkingDir(t *testing.T) {
 	dir := t.TempDir()
 	st, err := openStore(dir)

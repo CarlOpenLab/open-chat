@@ -363,6 +363,18 @@ func (h *Host) effectiveAgentEnv(a AgentInfo) map[string]string {
 			out["CODEBUDDY_INTERNET_ENVIRONMENT"] = ""
 		}
 	}
+	// pi-acp resolves the inner pi binary itself: on Windows it hardcodes
+	// `pi.cmd`, which only exists for npm installs. Native installs (mise,
+	// scoop, the standalone binary) ship `pi.exe`, so cmd.exe exits before the
+	// ACP handshake and session/new fails with "Cannot call write after a
+	// stream was destroyed". Pass the executable we resolved for the probe so
+	// the bridge always starts the pi the user actually has.
+	if a.ID == "pi" && a.Probe == "pi" && a.Resolved != "" {
+		if out == nil {
+			out = map[string]string{}
+		}
+		out["PI_ACP_PI_COMMAND"] = a.Resolved
+	}
 	if mcpURL, mcpToken := h.mcpEndpointInfo(); mcpURL != "" {
 		if out == nil {
 			out = map[string]string{}
@@ -612,7 +624,7 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		params["resumeId"] = m.AcpSessionID
 	}
 	if err := sc.call(ctx, "open", params, &res); err != nil {
-		return LiveState{}, "", friendlyError(a, err)
+		return LiveState{}, "", h.friendlyError(ctx, a, err)
 	}
 	if res.ConfigOptions == nil {
 		res.ConfigOptions = []any{}
@@ -710,7 +722,7 @@ func (h *Host) probeAgent(ctx context.Context, agentID, cwd string, refresh bool
 		"refresh": refresh,
 	}
 	if err := sc.call(ctx, "probe", params, &res); err != nil {
-		return nil, friendlyError(a, err)
+		return nil, h.friendlyError(ctx, a, err)
 	}
 	if res.ConfigOptions == nil {
 		res.ConfigOptions = []any{}
@@ -718,7 +730,19 @@ func (h *Host) probeAgent(ctx context.Context, agentID, cwd string, refresh bool
 	return res.ConfigOptions, nil
 }
 
-func friendlyError(a AgentInfo, err error) error {
+// piStartupDetail replays just enough of the pi CLI to load its settings and
+// extensions. pi-acp discards the pi child's stderr, so a failing extension
+// otherwise reaches the user as nothing but the bridge's opaque write error.
+// pi exits 0 even when an extension fails to load, so only stderr matters.
+func (h *Host) piStartupDetail(ctx context.Context, resolved string) string {
+	if resolved == "" {
+		return ""
+	}
+	res := auRunCmd(ctx, h.environ(), "", 8*time.Second, []string{resolved, "--version"})
+	return oneLine(auFirstNonEmptyLine(res.Stderr), 400)
+}
+
+func (h *Host) friendlyError(ctx context.Context, a AgentInfo, err error) error {
 	msg := err.Error()
 	low := strings.ToLower(msg)
 	switch {
@@ -726,6 +750,13 @@ func friendlyError(a AgentInfo, err error) error {
 		return fmt.Errorf("%s 需要先登录：在终端运行 %s 完成登录后重试（%s）", a.Name, a.Probe, msg)
 	case strings.Contains(low, "agent_not_found") || strings.Contains(low, "enoent"):
 		return fmt.Errorf("启动 %s 失败：找不到命令 %s", a.Name, a.Command)
+	}
+	// pi-acp reports a pi child that died at startup as a failed write on its
+	// stdin. Run the CLI once more to surface why it exited.
+	if a.ID == "pi" && (strings.Contains(low, "stream was destroyed") || strings.Contains(low, "process exited")) {
+		if detail := h.piStartupDetail(ctx, a.Resolved); detail != "" {
+			return fmt.Errorf("连接 %s 失败：%s（pi 启动失败：%s；可运行 `%s -ne` 跳过扩展排查）", a.Name, msg, detail, a.Probe)
+		}
 	}
 	return fmt.Errorf("连接 %s 失败：%s", a.Name, msg)
 }
