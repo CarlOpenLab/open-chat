@@ -2276,7 +2276,7 @@ func (h *Host) connectSpaceSession(ctx context.Context, sp Space, sessionID stri
 			params["resumeId"] = ms.AcpSessionID
 		}
 		if err := sc.call(openCtx, "open", params, &openRes); err != nil {
-			scErr = friendlyError(a, err)
+			scErr = h.friendlyError(ctx, a, err)
 		} else if bot.ModelConfigID != "" && bot.ModelValue != "" {
 			_ = sc.call(openCtx, "setConfig", map[string]any{
 				"key":      spaceSessionKey(sp.ID, sessionID, bot.ID),
