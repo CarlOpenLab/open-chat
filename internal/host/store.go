@@ -1076,7 +1076,7 @@ func normalizeSendKey(raw string) string {
 func defaultSettings() Settings {
 	return Settings{
 		Theme:           "system",
-		ThemeBackground: "acrylic",
+		ThemeBackground: "solid",
 		FileViewerMode:  "docked",
 		ProjectSort:     "recent",
 		SendKey:         "modEnter",
@@ -1104,7 +1104,7 @@ func normalizeLoadedSettings(dir string, s Settings) Settings {
 		s.Theme = "system"
 	}
 	if s.ThemeBackground == "" {
-		s.ThemeBackground = "acrylic"
+		s.ThemeBackground = "solid"
 	}
 	s.LogoColor = normalizeLogoColor(s.LogoColor)
 	if s.FileViewerMode != "floating" {

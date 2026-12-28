@@ -1916,6 +1916,27 @@ export function isStaleConfigResponse(
 }
 
 /**
+ * Returns a shallow copy of options with configId's currentValue patched to value.
+ * Used when setConfigOption succeeded without error yet the agent returned its
+ * pre-switch option snapshot so we never push a stale default back to the host.
+ */
+export function patchConfigOptionValue(
+  options: unknown[],
+  configId: string,
+  value: unknown,
+): unknown[] {
+  let changed = false;
+  const next = options.map((raw) => {
+    if (!raw || typeof raw !== "object") return raw;
+    const opt = raw as Record<string, unknown>;
+    if (opt.id !== configId) return raw;
+    changed = true;
+    return { ...opt, currentValue: value };
+  });
+  return changed ? next : options;
+}
+
+/**
  * Some agents (notably oh-my-pi) apply a config option, push config_option_update,
  * and only then reject the set_config_option RPC. The request is effectively
  * satisfied, so reporting an error would leave the UI showing a model the host
@@ -2479,6 +2500,9 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
           if (settled) configOptions = settled;
         }
       }
+    }
+    if (isStaleConfigResponse(configOptions, configId, value, before)) {
+      configOptions = patchConfigOptionValue(configOptions, configId, value);
     }
     // An empty list means the agent omitted configOptions from its response;
     // pushing it would clear every option in the host's live state.

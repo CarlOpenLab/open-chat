@@ -623,7 +623,11 @@ func (h *Host) sidecar() (*sidecarProc, error) {
 	if out, err := verCmd.Output(); err == nil {
 		h.nodeVersion = strings.TrimSpace(string(out))
 	}
-	script, err := sidecarScript(h.opts.CacheDir)
+	cacheDir := h.opts.CacheDir
+	if cacheDir == "" {
+		cacheDir = h.opts.DataDir
+	}
+	script, err := sidecarScript(cacheDir)
 	if err != nil {
 		h.nodeErr = err.Error()
 		return nil, err

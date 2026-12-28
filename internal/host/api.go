@@ -420,9 +420,26 @@ func (a *API) SetConfig(ctx context.Context, id, configID string, value any) err
 	if err := a.h.guardExternalTaskConversation(id, "SetConfig"); err != nil {
 		return err
 	}
+	if _, err := a.h.connect(ctx, id); err != nil {
+		return err
+	}
+	sc, err := a.h.sidecar()
+	if err != nil {
+		return err
+	}
+	a.h.liveMu.Lock()
+	var beforeRev uint64
+	if l := a.h.lives[id]; l != nil {
+		beforeRev = l.configRev
+	}
+	a.h.liveMu.Unlock()
 	prevOpts := a.h.liveState(id).ConfigOptions
 	prevVal := currentConfigOptionValue(configID, prevOpts)
-	if err := a.h.callLive(ctx, id, "setConfig", map[string]any{"configId": configID, "value": value}); err != nil {
+	wantVal := configValueString(value)
+	var applied struct {
+		ConfigOptions []any `json:"configOptions"`
+	}
+	if err := sc.call(ctx, "setConfig", map[string]any{"key": id, "configId": configID, "value": value}, &applied); err != nil {
 		// Host-side fallback only: the sidecar waits for the agent's
 		// config_option_update before it surfaces the error, so the main check
 		// lives there (appliedConfigOptions). This still guards a rejected RPC
@@ -430,9 +447,33 @@ func (a *API) SetConfig(ctx context.Context, id, configID string, value any) err
 		// the choice only when the live options actually moved to the requested
 		// value; a request for the value that was already selected just
 		// re-selects a no-op and must still surface its error.
-		if !configSwitchApplied(err, configID, prevVal, configValueString(value), a.h.liveState(id).ConfigOptions) {
+		if !configSwitchApplied(err, configID, prevVal, wantVal, a.h.liveState(id).ConfigOptions) {
 			return err
 		}
+	}
+	// Synchronously reconcile live ConfigOptions so agents that omit
+	// configOptions from setConfigOption responses (or push config_update
+	// asynchronously) never leave live state showing the previous default.
+	liveUpdated := false
+	a.h.liveMu.Lock()
+	if l := a.h.lives[id]; l != nil {
+		if len(applied.ConfigOptions) > 0 && currentConfigOptionValue(configID, applied.ConfigOptions) == wantVal {
+			if l.configRev == beforeRev || currentConfigOptionValue(configID, l.state.ConfigOptions) != wantVal {
+				l.state.ConfigOptions = applied.ConfigOptions
+				l.configRev++
+				liveUpdated = true
+			}
+		} else if wantVal != "" && currentConfigOptionValue(configID, l.state.ConfigOptions) != wantVal {
+			if patched, ok := patchConfigOptionValue(l.state.ConfigOptions, configID, value); ok {
+				l.state.ConfigOptions = patched
+				l.configRev++
+				liveUpdated = true
+			}
+		}
+	}
+	a.h.liveMu.Unlock()
+	if liveUpdated {
+		a.h.pushLive(id)
 	}
 	// ACP keeps config options in the session only. Remember the model choice
 	// on the conversation so open() can re-apply it after a restart or resume.
@@ -446,10 +487,12 @@ func (a *API) SetConfig(ctx context.Context, id, configID string, value any) err
 				prevVal = m.ModelValue
 			}
 		}
-		a.h.store.update(id, func(m *Meta) {
+		if updated, ok := a.h.store.update(id, func(m *Meta) {
 			m.ModelConfigID = configID
 			m.ModelValue = chosen
-		})
+		}); ok {
+			a.h.pushMeta(updated)
+		}
 		if chosen != "" && chosen != prevVal && a.h.hasConversationMessages(id) {
 			prevLabel := configOptionLabel(configID, prevVal, opts)
 			nextLabel := configOptionLabel(configID, chosen, opts)
@@ -469,12 +512,37 @@ func (a *API) SetConfig(ctx context.Context, id, configID string, value any) err
 			a.h.emit(id, ev)
 		}
 	} else if chosen, ok := value.(string); ok && isThoughtConfigOption(configID, opts) {
-		a.h.store.update(id, func(m *Meta) {
+		if updated, ok := a.h.store.update(id, func(m *Meta) {
 			m.ThoughtConfigID = configID
 			m.ThoughtValue = chosen
-		})
+		}); ok {
+			a.h.pushMeta(updated)
+		}
 	}
 	return nil
+}
+
+func patchConfigOptionValue(options []any, configID string, value any) ([]any, bool) {
+	if len(options) == 0 {
+		return options, false
+	}
+	out := make([]any, len(options))
+	changed := false
+	for i, raw := range options {
+		opt, ok := raw.(map[string]any)
+		if !ok || opt["id"] != configID {
+			out[i] = raw
+			continue
+		}
+		cp := make(map[string]any, len(opt))
+		for k, v := range opt {
+			cp[k] = v
+		}
+		cp["currentValue"] = value
+		out[i] = cp
+		changed = true
+	}
+	return out, changed
 }
 
 func isModelConfigOption(configID string, options []any) bool {

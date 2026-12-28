@@ -796,6 +796,65 @@ describe("new Chat model defaults", () => {
     expect(mocks.api.send).not.toHaveBeenCalled();
   });
 
+  it("keeps the chosen model visible during connect and setConfig and resolves category model id fallback", async () => {
+    const connect = deferred<LiveState>();
+    const setCfg = deferred<void>();
+    mocks.api.connect.mockReturnValueOnce(connect.promise);
+    mocks.api.setConfig.mockReturnValueOnce(setCfg.promise);
+
+    const starting = mod.start("agent", "/project", [{ type: "text", text: "hello" }], pref("explicit"));
+    await vi.waitFor(() => expect(mod.store.activeId).toBe("chat"));
+
+    // While connecting, ChatView must still see the chosen model instead of snapping back to agent default.
+    expect(mod.store.startingModels.chat).toBe("explicit");
+    expect(mod.store.lives.chat.status).toBe("connecting");
+
+    // Agent returns a model option with a concrete id different from "model" and default currentValue.
+    connect.resolve({
+      ...live("ready"),
+      configOptions: [{ ...option(), id: "session_model", category: "model", currentValue: "default" }],
+    });
+    await vi.waitFor(() => expect(mocks.api.setConfig).toHaveBeenCalledWith("chat", "session_model", "explicit"));
+
+    // While setConfig is still in flight, startingModels keeps the chosen model pinned.
+    expect(mod.store.startingModels.chat).toBe("explicit");
+
+    setCfg.resolve();
+    await starting;
+
+    expect(mod.store.startingModels.chat).toBeUndefined();
+    expect(mod.store.lives.chat.configOptions?.[0]?.currentValue).toBe("explicit");
+    expect(mod.store.metas.chat.modelValue).toBe("explicit");
+    expect(mod.store.metas.chat.modelConfigId).toBe("session_model");
+  });
+
+  it("waits for an in-flight setConfig before sending in an existing conversation", async () => {
+    const order: string[] = [];
+    const setCfg = deferred<void>();
+    mocks.api.setConfig.mockImplementationOnce(async () => {
+      order.push("setConfig:start");
+      await setCfg.promise;
+      order.push("setConfig:end");
+    });
+    mocks.api.send.mockImplementationOnce(async () => {
+      order.push("send");
+    });
+
+    mod.store.metas.chat = meta();
+    mod.store.lives.chat = { ...live("ready"), configOptions: [option()] };
+
+    const switching = mod.setConfig("chat", "model", "explicit");
+    const sending = mod.send("chat", [{ type: "text", text: "hi" }]);
+
+    await vi.waitFor(() => expect(order).toEqual(["setConfig:start"]));
+    expect(mocks.api.send).not.toHaveBeenCalled();
+
+    setCfg.resolve();
+    await Promise.all([switching, sending]);
+    expect(order).toEqual(["setConfig:start", "setConfig:end", "send"]);
+    expect(mod.store.lives.chat.configOptions?.[0]?.currentValue).toBe("explicit");
+  });
+
   it("does not accept old probe results or let their finally clear a new probe", async () => {
     const old = deferred<ConfigOption[]>();
     mocks.api.probeModels.mockReturnValueOnce(old.promise);

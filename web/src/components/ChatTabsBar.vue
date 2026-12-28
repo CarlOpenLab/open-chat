@@ -23,7 +23,6 @@ import {
   store,
 } from "../store";
 import type { Meta } from "../types";
-import OverviewActivityPill from "./OverviewActivityPill.vue";
 import WindowControls from "./WindowControls.vue";
 
 const stripEl = ref<HTMLElement | null>(null);
@@ -305,7 +304,6 @@ watch(
     </div>
 
     <div class="flex-none flex items-center gap-0.5 pl-1.5 border-0 border-l border-solid border-line no-drag">
-      <OverviewActivityPill />
       <Dropdown v-if="activeChatMenu" :menu="activeChatMenu" :trigger="['click']" placement="bottomRight">
         <button
           type="button"

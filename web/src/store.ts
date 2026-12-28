@@ -201,6 +201,9 @@ export const store = reactive({
   userAvatar: localStorage.getItem("x-chat.userAvatar") || "",
   /** Tracks turn completion outcomes per conversation for sidebar status badges. */
   turnOutcome: {} as Record<string, "done" | "unseen" | "error">,
+  /** Pending model/thought choices held during initial connect + setConfig so ChatView never flashes back to agent defaults. */
+  startingModels: {} as Record<string, string>,
+  startingThoughts: {} as Record<string, string>,
   /** Dismissed error notification keys ("conv:<id>" / "space:<sessionId>"); cleared on new errors or recovery. */
   dismissedErrorNotifs: {} as Record<string, true>,
   /** Cached ACP model lists per agentId so New Chat, Bot and Space can pick models before connecting. */
@@ -748,7 +751,7 @@ export const isDark = computed(() => {
 /** Solid until the app is ready: the boot screen never shows the ambient layer. */
 export const themeBackground = computed<"acrylic" | "solid">(() => {
   if (!store.ready) return "solid";
-  return (store.themePreview?.themeBackground ?? store.settings?.themeBackground) === "solid" ? "solid" : "acrylic";
+  return (store.themePreview?.themeBackground ?? store.settings?.themeBackground) === "acrylic" ? "acrylic" : "solid";
 });
 
 /** Default, minimum and maximum width (px) of the chat message column. */
@@ -1123,6 +1126,8 @@ function onPush(p: Push) {
       captureModels(store.metas[p.conversationId]?.agentId, p.live.configOptions);
       if (p.live.status === "running") {
         delete store.turnOutcome[p.conversationId];
+      delete store.startingModels[p.conversationId];
+      delete store.startingThoughts[p.conversationId];
         delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
         manualStop.delete(p.conversationId);
       } else if (p.live.status === "error") {
@@ -1158,6 +1163,8 @@ function onPush(p: Push) {
       delete store.trajectories[p.conversationId];
       delete store.lives[p.conversationId];
       delete store.turnOutcome[p.conversationId];
+      delete store.startingModels[p.conversationId];
+      delete store.startingThoughts[p.conversationId];
       delete store.dismissedErrorNotifs[`conv:${p.conversationId}`];
       delete store.queues[p.conversationId];
       delete store.drafts[p.conversationId];
@@ -1509,6 +1516,7 @@ export function dispose() {
   store.loading = {};
   store.probingModels = {};
   startingIds.clear();
+  pendingConfigOps.clear();
   forkingIds.clear();
   steerPending.clear();
   manualStop.clear();
@@ -1587,6 +1595,8 @@ function resetHostStateForSwitch() {
   store.botPanelBotId = null;
   store.botPanelPicker = false;
   store.turnOutcome = {};
+  store.startingModels = {};
+  store.startingThoughts = {};
   store.spaceOutcome = {};
   store.dismissedErrorNotifs = {};
   store.transferJob = null;
@@ -2052,8 +2062,11 @@ export async function start(
       : await api.create(agentId, cwd);
   assertHost();
   const model = initialModel || fixed || (meta.modelValue ? { configId: meta.modelConfigId || "model", value: meta.modelValue } : preferred);
+  const desiredStartEffort = initialThought?.value || getChatPreferredEffort(agentId);
   const requireModel = Boolean(initialModel?.value || fixed?.value || meta.modelValue);
   startingIds.add(meta.id);
+  if (model?.value) store.startingModels[meta.id] = model.value;
+  if (desiredStartEffort) store.startingThoughts[meta.id] = desiredStartEffort;
   try {
     if (!store.metas[meta.id]) store.metas[meta.id] = meta;
     if (!store.transcripts[meta.id]) store.transcripts[meta.id] = emptyTranscript();
@@ -2073,16 +2086,21 @@ export async function start(
           captureModels(meta.agentId, live.configOptions);
         }
         if (model?.value) {
-          const option = (live.configOptions ?? []).find((o) => o.id === model.configId);
+          const option =
+            (live.configOptions ?? []).find((o) => o.id === model.configId) ??
+            findModelOption(live.configOptions);
+          const targetConfigId = option?.id || model.configId;
           if (requireModel && !flattenModels(option).some((m) => m.value === model.value)) {
             throw new Error(`模型 ${model.value} 不在 Agent 返回的可用模型列表中，请重新选择或清除固定默认`);
           }
           if (String(option?.currentValue ?? "") !== model.value) {
-            await api.setConfig(meta.id, model.configId, model.value);
+            await api.setConfig(meta.id, targetConfigId, model.value);
             assertHost();
+            applyConfigOptionLocally(meta.id, targetConfigId, model.value);
           }
         }
-        const liveThought = findThoughtOption(live.configOptions);
+        const latestLive = store.lives[meta.id] ?? live;
+        const liveThought = findThoughtOption(latestLive.configOptions);
         const desiredEffort = initialThought?.value || getChatPreferredEffort(agentId);
         if (
           liveThought &&
@@ -2090,11 +2108,14 @@ export async function start(
           String(liveThought.currentValue ?? "") !== desiredEffort &&
           flattenThoughtOptions(liveThought).some((o) => o.value === desiredEffort)
         ) {
-          await api.setConfig(meta.id, initialThought?.configId || liveThought.id, desiredEffort).catch(() => {});
+          const thoughtConfigId = initialThought?.configId || liveThought.id;
+          await api.setConfig(meta.id, thoughtConfigId, desiredEffort).then(() => {
+            if (generation === hostGeneration) applyConfigOptionLocally(meta.id, thoughtConfigId, desiredEffort);
+          }).catch(() => {});
         }
         assertHost();
         if (!isPiAgent(agentId)) {
-          const target = resolvePermissionTarget(currentPermissionMode(), live);
+          const target = resolvePermissionTarget(currentPermissionMode(), store.lives[meta.id] ?? latestLive);
           if (target?.kind === "mode") {
             await api.setMode(meta.id, target.modeId).catch(() => {});
           } else if (target?.kind === "config") {
@@ -2119,7 +2140,11 @@ export async function start(
     }
     throw e;
   } finally {
-    if (generation === hostGeneration) startingIds.delete(meta.id);
+    if (generation === hostGeneration) {
+      startingIds.delete(meta.id);
+      delete store.startingModels[meta.id];
+      delete store.startingThoughts[meta.id];
+    }
   }
 }
 
@@ -2256,7 +2281,11 @@ export async function interruptPendingSteer(id: string) {
 }
 
 export async function send(id: string, blocks: Block[], idempotencyKey?: string) {
+  const generation = hostGeneration;
   store.drafts[id] = "";
+  const pending = pendingConfigOps.get(id);
+  if (pending) await pending;
+  if (generation !== hostGeneration) return;
   await api.send(id, blocks, idempotencyKey || newIdempotencyKey("msg"));
 }
 
@@ -2367,7 +2396,55 @@ export async function closeAllBtwThreads(): Promise<void> {
 
 export const respond = (id: string, requestId: string, optionId: string) => api.respond(id, requestId, optionId);
 export const setMode = (id: string, modeId: string) => api.setMode(id, modeId);
-export const setConfig = (id: string, configId: string, value: string | boolean) => api.setConfig(id, configId, value);
+function applyConfigOptionLocally(id: string, configId: string, value: string | boolean) {
+  const live = store.lives[id];
+  if (live?.configOptions?.length) {
+    const idx = live.configOptions.findIndex((o) => o.id === configId);
+    if (idx >= 0 && live.configOptions[idx].currentValue !== value) {
+      const next = [...live.configOptions];
+      next[idx] = { ...next[idx], currentValue: value };
+      store.lives[id] = { ...live, configOptions: next };
+    }
+  }
+  if (typeof value === "string") {
+    const m = store.metas[id];
+    const opts = store.lives[id]?.configOptions;
+    if (m) {
+      const modelOpt = findModelOption(opts);
+      const thoughtOpt = findThoughtOption(opts);
+      if ((modelOpt && modelOpt.id === configId) || configId.toLowerCase().includes("model")) {
+        store.metas[id] = { ...m, modelConfigId: configId, modelValue: value };
+      } else if (
+        (thoughtOpt && thoughtOpt.id === configId) ||
+        /thought|reason|effort/i.test(configId)
+      ) {
+        store.metas[id] = { ...m, thoughtConfigId: configId, thoughtValue: value };
+      }
+    }
+  }
+}
+
+const pendingConfigOps = new Map<string, Promise<void>>();
+
+export function setConfig(id: string, configId: string, value: string | boolean): Promise<void> {
+  const generation = hostGeneration;
+  const prev = pendingConfigOps.get(id) ?? Promise.resolve();
+  const run = prev
+    .catch(() => {})
+    .then(async () => {
+      await api.setConfig(id, configId, value);
+      if (generation === hostGeneration) {
+        applyConfigOptionLocally(id, configId, value);
+      }
+    });
+  const tracked = run
+    .catch(() => {})
+    .finally(() => {
+      if (pendingConfigOps.get(id) === tracked) pendingConfigOps.delete(id);
+    });
+  pendingConfigOps.set(id, tracked);
+  return run;
+}
 export async function switchAgent(id: string, agentId: string, modelConfigId = "", modelValue = "") {
   const meta = await api.switchAgent(id, agentId, modelConfigId, modelValue);
   store.metas[id] = meta;
@@ -2611,29 +2688,6 @@ function syncSpacePendingPermissions(spaceId: string, sessionId: string, members
   }
   if (!next.length && rest.length === store.pendingPermissions.length) return;
   store.pendingPermissions = [...next, ...rest];
-}
-
-/** Whether the right workspace panel is showing the overview module. */
-export const overviewOpen = computed(
-  () =>
-    store.workspaceOpen &&
-    workspaceTabs.tabs.some((t) => t.id === workspaceTabs.activeId && t.kind === "overview"),
-);
-
-/** Opens the right workspace panel directly on the overview module. */
-export function openWorkspaceOverview() {
-  store.workspaceOpen = true;
-  openSingletonTab("overview");
-}
-
-/** Toggles the runtime overview tab in the right workspace panel. */
-export function toggleOverviewPanel(open?: boolean) {
-  const next = open === undefined ? !overviewOpen.value : open;
-  if (next) {
-    openWorkspaceOverview();
-  } else if (overviewOpen.value) {
-    store.workspaceOpen = false;
-  }
 }
 
 let trajectoryFocusSeq = 0;

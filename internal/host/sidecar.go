@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -85,6 +86,9 @@ func sidecarScript(cacheDir string) (string, error) {
 	src := sidecar.Script()
 	if len(src) == 0 {
 		return "", errors.New("sidecar 未构建：先运行 pnpm build:sidecar")
+	}
+	if strings.TrimSpace(cacheDir) == "" {
+		cacheDir = os.TempDir()
 	}
 	sum := sha256.Sum256(src)
 	dir := filepath.Join(cacheDir, "sidecar")

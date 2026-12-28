@@ -7,7 +7,6 @@ import { computed } from "vue";
 import { AORA_CAST, formatAoraAvatar } from "../botAvatar";
 import { botById, hasTrafficLights, isMac, openBots, openSpaceDialog, selectSpace, sortedSpaces, store } from "../store";
 import type { Space } from "../types";
-import OverviewActivityPill from "./OverviewActivityPill.vue";
 import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue";
 import WindowControls from "./WindowControls.vue";
 
@@ -87,7 +86,6 @@ async function enterSpace(spaceId: string) {
         </Tooltip>
       </div>
       <div class="flex items-center gap-[2px] no-drag">
-        <OverviewActivityPill />
         <Tooltip :title="`工作区面板 (${isMac ? '⌘' : 'Ctrl'} J)`" :mouse-enter-delay="0.4">
           <button
             class="icon-btn text-[14px]"

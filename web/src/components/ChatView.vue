@@ -60,6 +60,17 @@ import TurnView from "./TurnView.vue";
 
 const meta = computed(() => activeMeta.value!);
 const live = computed(() => activeLive.value);
+const selectedModelValue = computed(() => {
+  const pending = store.startingModels[meta.value.id];
+  if (pending) return pending;
+  if (live.value.status === "connecting" || live.value.status === "idle") {
+    return meta.value.modelValue || undefined;
+  }
+  return undefined;
+});
+const selectedThoughtValue = computed(
+  () => store.startingThoughts[meta.value.id] || meta.value.thoughtValue || undefined,
+);
 const transcript = computed(() => activeTranscript.value);
 const usage = computed(() => live.value?.usage);
 const contextPct = computed(() => {
@@ -891,8 +902,8 @@ async function changeDir(path: string) {
             :live="live"
             :agent-id="meta.agentId"
             :agent-name="meta.agentName"
-            :selected-model-value="live.status === 'connecting' || live.status === 'idle' ? meta.modelValue : undefined"
-            :selected-thought-value="meta.thoughtValue || undefined"
+            :selected-model-value="selectedModelValue"
+            :selected-thought-value="selectedThoughtValue"
             :persist-chat-effort="!meta.botId"
             :cwd="meta.cwd"
             :cwd-locked="turns.length > 0"

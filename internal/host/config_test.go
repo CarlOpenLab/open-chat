@@ -388,3 +388,68 @@ func TestTerminalSettingsPersistAndNormalize(t *testing.T) {
 		t.Fatalf("defaultShell() = %q, want /custom/my-shell", sh)
 	}
 }
+
+func TestSetConfigReconcilesEmptyResponseAndPushesMetaAndLive(t *testing.T) {
+	initial := []any{
+		map[string]any{
+			"id": "model", "category": "model", "currentValue": "efficient",
+			"options": []any{
+				map[string]any{"value": "efficient", "name": "Efficient"},
+				map[string]any{"value": "performance", "name": "Performance"},
+			},
+		},
+	}
+	id := "c-setcfg"
+	h, _, _ := newFakeSidecarHost(t, false, func(h *Host, method string, params map[string]any) any {
+		switch method {
+		case "open":
+			return map[string]any{"acpSessionId": "acp-1", "resumed": false, "configOptions": initial}
+		case "setConfig":
+			// Simulate an agent omitting configOptions from its setConfigOption response.
+			return map[string]any{}
+		}
+		return map[string]any{}
+	})
+	var pushMu sync.Mutex
+	var pushes []Push
+	h.opts.Push = func(p Push) {
+		pushMu.Lock()
+		pushes = append(pushes, p)
+		pushMu.Unlock()
+	}
+	h.store.create(Meta{ID: id, AgentID: "codex", AgentName: "Codex", Cwd: t.TempDir()})
+	if _, err := h.connect(context.Background(), id); err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	pushMu.Lock()
+	pushes = nil
+	pushMu.Unlock()
+
+	if err := NewAPI(h).SetConfig(context.Background(), id, "model", "performance"); err != nil {
+		t.Fatalf("SetConfig: %v", err)
+	}
+
+	if got := currentConfigOptionValue("model", h.liveState(id).ConfigOptions); got != "performance" {
+		t.Fatalf("live configOptions model = %q, want performance", got)
+	}
+	meta, ok := h.store.meta(id)
+	if !ok || meta.ModelConfigID != "model" || meta.ModelValue != "performance" {
+		t.Fatalf("persisted meta model = %+v, want model/performance", meta)
+	}
+
+	pushMu.Lock()
+	recorded := append([]Push(nil), pushes...)
+	pushMu.Unlock()
+	var sawLive, sawMeta bool
+	for _, p := range recorded {
+		if p.Kind == "live" && p.Live != nil && currentConfigOptionValue("model", p.Live.ConfigOptions) == "performance" {
+			sawLive = true
+		}
+		if p.Kind == "meta" && p.Meta != nil && p.Meta.ModelValue == "performance" {
+			sawMeta = true
+		}
+	}
+	if !sawLive || !sawMeta {
+		t.Fatalf("expected live and meta pushes after SetConfig, got sawLive=%v sawMeta=%v", sawLive, sawMeta)
+	}
+}

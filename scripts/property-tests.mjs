@@ -475,6 +475,11 @@ await property("Bugfix d2baef0/20f80b0: sidecar config confirmation, error bound
   );
   assert.equal(sidecar.isStaleConfigResponse([], "model", "new-model", "old-model"), false);
   assert.equal(sidecar.isStaleConfigResponse(staleOptions, "model", "old-model", "old-model"), false);
+
+  const patched = sidecar.patchConfigOptionValue(staleOptions, "model", "new-model");
+  assert.equal(patched[0].currentValue, "new-model");
+  assert.equal(patched[1].currentValue, "default");
+  assert.equal(staleOptions[0].currentValue, "old-model", "patchConfigOptionValue must not mutate input");
 });
 
 // ---------------------------------------------------------------------------

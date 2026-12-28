@@ -78,7 +78,7 @@ watch(
       local.value.chatModels = local.value.chatModels ?? {};
       local.value.customAgents = local.value.customAgents ?? [];
       local.value.recentDirs = local.value.recentDirs ?? [];
-      local.value.themeBackground = local.value.themeBackground === "solid" ? "solid" : "acrylic";
+      local.value.themeBackground = local.value.themeBackground === "acrylic" ? "acrylic" : "solid";
       local.value.logoColor = normalizeLogoColor(local.value.logoColor);
       local.value.fileViewerMode = local.value.fileViewerMode === "floating" ? "floating" : "docked";
       local.value.sendKey = normalizeSendKey(local.value.sendKey);
@@ -1665,7 +1665,7 @@ const activeNav = computed(() => {
           <section class="flex flex-col gap-2.5 pt-4 border-0 border-t border-solid border-line">
             <div>
               <div class="text-[13px] fw-550 text-ink">背景风格</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">不习惯弥散光晕和毛玻璃时，可切换为纯净纯色背景</div>
+              <div class="text-[11.5px] text-ink-3 mt-[1px]">默认使用纯净纯色背景，喜欢柔和光晕与毛玻璃质感时可切换为弥散渐变</div>
             </div>
             <div class="grid grid-cols-2 gap-3" role="radiogroup" aria-label="背景风格">
               <button
@@ -1680,13 +1680,13 @@ const activeNav = computed(() => {
               >
                 <div class="h-[66px] w-full rounded-[8px] overflow-hidden border border-solid border-line bg-modal flex">
                   <div class="w-[32%] h-full bg-hover border-0 border-r border-solid border-line p-2 flex flex-col gap-1.5">
-                    <span class="w-full h-1.5 rounded-full bg-ink/20" />
-                    <span class="w-2/3 h-1.5 rounded-full bg-ink/12" />
+                    <span class="w-full h-1.5 rounded-full bg-ink opacity-20" />
+                    <span class="w-2/3 h-1.5 rounded-full bg-ink opacity-12" />
                   </div>
                   <div class="flex-1 h-full bg-modal p-2 flex flex-col justify-between">
                     <div class="flex flex-col gap-1">
-                      <span class="w-16 h-1.5 rounded-full bg-ink/24" />
-                      <span class="w-24 h-1.5 rounded-full bg-ink/12" />
+                      <span class="w-16 h-1.5 rounded-full bg-ink opacity-24" />
+                      <span class="w-24 h-1.5 rounded-full bg-ink opacity-12" />
                     </div>
                     <span class="w-full h-4 rounded-[5px] bg-hover border border-solid border-line-strong" />
                   </div>
@@ -1721,13 +1721,13 @@ const activeNav = computed(() => {
                   <span class="absolute w-16 h-16 rounded-full blur-[16px] -top-4 -left-2 bg-[#7db3ff]/55" />
                   <span class="absolute w-16 h-16 rounded-full blur-[16px] -bottom-5 right-0 bg-[#baa8ff]/45" />
                   <div class="relative z-1 w-[32%] h-full bg-sidebar border-0 border-r border-solid border-line p-2 flex flex-col gap-1.5">
-                    <span class="w-full h-1.5 rounded-full bg-ink/20" />
-                    <span class="w-2/3 h-1.5 rounded-full bg-ink/12" />
+                    <span class="w-full h-1.5 rounded-full bg-ink opacity-20" />
+                    <span class="w-2/3 h-1.5 rounded-full bg-ink opacity-12" />
                   </div>
                   <div class="relative z-1 flex-1 h-full p-2 flex flex-col justify-between">
                     <div class="flex flex-col gap-1">
-                      <span class="w-16 h-1.5 rounded-full bg-ink/24" />
-                      <span class="w-24 h-1.5 rounded-full bg-ink/12" />
+                      <span class="w-16 h-1.5 rounded-full bg-ink opacity-24" />
+                      <span class="w-24 h-1.5 rounded-full bg-ink opacity-12" />
                     </div>
                     <span class="w-full h-4 rounded-[5px] bg-surface-strong border border-solid border-line-strong" />
                   </div>
