@@ -13,6 +13,7 @@ import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch 
 import { defineSkeletonAsyncComponent } from "./asyncComponent";
 import AppSidebar from "./components/AppSidebar.vue";
 import ChatView from "./components/ChatView.vue";
+import ChatTabsBar from "./components/ChatTabsBar.vue";
 import NewChat from "./components/NewChat.vue";
 import RemotePairToast from "./components/RemotePairToast.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
@@ -39,6 +40,7 @@ import {
 } from "./store";
 import { antdThemeFor } from "./theme";
 import { editorDisplayMode, isDetachedEditorWindow, useNativeEditorWindow } from "./workspaceEditor";
+import { initChatTabsSync } from "./chatTabs";
 
 const BotsDialog = defineSkeletonAsyncComponent(() => import("./components/BotsDialog.vue"), "modal");
 const BotWelcome = defineSkeletonAsyncComponent(() => import("./components/BotWelcome.vue"), "view");
@@ -49,6 +51,8 @@ const SpaceView = defineSkeletonAsyncComponent(() => import("./components/SpaceV
 const SpaceWelcome = defineSkeletonAsyncComponent(() => import("./components/SpaceWelcome.vue"), "view");
 const FloatingCodeWindow = defineAsyncComponent(() => import("./components/FloatingCodeWindow.vue"));
 const WorkspacePanel = defineSkeletonAsyncComponent(() => import("./components/WorkspacePanel.vue"), "panel");
+
+initChatTabsSync();
 
 const settingsMounted = ref(store.settingsOpen);
 const botsMounted = ref(store.botsOpen);
@@ -379,6 +383,7 @@ onBeforeUnmount(() => {
                   :inert="isMobile && !store.sidebarCollapsed"
                 >
                   <div class="flex-1 min-w-0 flex flex-col h-full min-h-0">
+                    <ChatTabsBar v-if="store.navMode !== 'space'" />
                     <template v-if="store.navMode === 'space'">
                       <SpaceView v-if="store.activeSpaceId && store.spaces[store.activeSpaceId]" />
                       <SpaceWelcome v-else />
