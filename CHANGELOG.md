@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.7
+
+### English
+
+- **Simplified queue panel for running turns**: removed the mid-turn "steer now" entry points and the separate pending-steer card from the composer queue panel; the queue now only shows regular queued messages with immediate interrupt-and-send, edit, and delete actions (backend `pendingSteer` state and Steer APIs remain unchanged).
+- **Includes unpublished 0.1.6**: 0.1.6 was never published (its release build was cancelled before macOS completed), so updating from 0.1.5 to 0.1.7 also delivers the External Agent Gateway (`vane mcp` / `vane agent`), chat tabs bar, Runtime Overview panel, `BOARD.md` task board, model retention & dev/prod data isolation, and IME Enter fixes listed under 0.1.6 below.
+
+### 简体中文
+
+- **精简运行中队列面板**：移除输入框队列面板里的中途「立即引导」入口和单独的「引导中」挂起状态卡片，队列只保留普通排队消息及「立即打断并发送 / 编辑 / 删除」操作（后端 `pendingSteer` 状态与 Steer API 保持不变）。
+- **包含未发布的 0.1.6 全部内容**：0.1.6 因发布构建在 macOS 完成前被取消而未正式发布，从 0.1.5 升级到 0.1.7 将一并获得下方 0.1.6 列出的外部 Agent 接入网关（`vane mcp` / `vane agent`）、顶部会话标签栏、运行总览面板、`BOARD.md` 任务板、首条消息模型保持与开发版数据隔离、输入法回车修复等全部更新。
+
 ## 0.1.6
 
 ### English
