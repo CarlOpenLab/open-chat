@@ -279,17 +279,21 @@ jobs:
           fi
           pnpm exec mygo build -platform "${{ matrix.platform }}" "${sign[@]}" -upload
 
-      - name: Release macOS build lock
-        if: always() && steps.race.outputs.winner == 'true'
-        shell: bash
-        run: |
-          gh api -X DELETE "repos/${GH_REPO}/git/refs/tags/macos-build-lock-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" || true
 
   publish:
     name: Publish Release
-    needs: build
+    needs: [draft, build]
+    # Losing macOS race lanes may still be queued and get auto-cancelled by
+    # GitHub after 15 minutes; don't let that block publishing once every
+    # platform's required artifacts below are verified on the release.
+    if: always() && needs.draft.result == 'success'
     runs-on: ubuntu-latest
     steps:
+      - name: Clean up macOS build lock
+        if: always()
+        run: |
+          gh api -X DELETE "repos/${GH_REPO}/git/refs/tags/macos-build-lock-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" || true
+
       # Publishing makes the release the latest, which is where installed
       # apps read their update manifests from.
       - name: Publish the release
