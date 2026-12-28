@@ -155,7 +155,9 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-latest
+            # Intel x64 host cross-compiles both darwin arches and avoids
+            # macos-latest's arm64 pool failing to provision runners.
+            os: macos-15-intel
             platform: "darwin/arm64,darwin/amd64"
           - name: Windows
             os: windows-latest
