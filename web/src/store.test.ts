@@ -894,6 +894,22 @@ describe("new Chat model defaults", () => {
     expect(mocks.api.send).not.toHaveBeenCalled();
     expect(mod.store.settings?.chatModels).toBeUndefined();
   });
+
+  it("renders the first pushed user_message immediately for a newly started chat without waiting 500ms", async () => {
+    mocks.api.send.mockImplementationOnce(async () => {
+      mocks.listener({
+        kind: "events",
+        conversationId: "chat",
+        epoch: "host",
+        revision: 1,
+        events: [user],
+      });
+    });
+    await mod.start("agent", "/project", [{ type: "text", text: "hello" }]);
+    expect(mod.store.transcripts.chat?.turns).toHaveLength(1);
+    expect(mocks.api.open).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe("project directories", () => {

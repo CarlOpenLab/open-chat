@@ -985,6 +985,8 @@ interface ChatStream {
   epoch: string | null;
   retiredEpochs: Set<string>;
   revision: number | null;
+  /** True for a freshly created empty chat whose first host push will start at revision 1. */
+  fresh?: boolean;
   pending: Map<number, HostEvent[]>;
   liveVersion: number;
   metaVersion: number;
@@ -1004,11 +1006,21 @@ function chatStream(id: string): ChatStream {
 }
 function setStreamEpoch(stream: ChatStream, epoch: string) {
   if (stream.epoch === epoch) return;
+  const wasFresh = stream.epoch === null && Boolean(stream.fresh);
   if (stream.epoch !== null) stream.retiredEpochs.add(stream.epoch);
   stream.epoch = epoch;
   stream.retiredEpochs.delete(epoch);
-  stream.revision = null;
+  stream.fresh = false;
+  stream.revision = wasFresh ? 0 : null;
   stream.pending.clear();
+}
+function seedFreshTranscript(id: string) {
+  const stream = chatStream(id);
+  if (stream.epoch === null && stream.revision === null && !stream.load) {
+    if (!store.transcripts[id]) store.transcripts[id] = emptyTranscript();
+    if (!store.trajectories[id]) store.trajectories[id] = emptyTrajectory();
+    stream.fresh = true;
+  }
 }
 function scheduleChatSync(id: string, stream: ChatStream) {
   const needed = stream.revision === null || stream.pending.size > 0;
@@ -2069,8 +2081,7 @@ export async function start(
   if (desiredStartEffort) store.startingThoughts[meta.id] = desiredStartEffort;
   try {
     if (!store.metas[meta.id]) store.metas[meta.id] = meta;
-    if (!store.transcripts[meta.id]) store.transcripts[meta.id] = emptyTranscript();
-    if (!store.trajectories[meta.id]) store.trajectories[meta.id] = emptyTrajectory();
+    seedFreshTranscript(meta.id);
     const existingLive = store.lives[meta.id];
     if (!existingLive || existingLive.status === "idle") {
       store.lives[meta.id] = { ...idleLive(), status: "connecting" };
@@ -2512,8 +2523,7 @@ export function openBots() {
 export async function startBot(botId: string, promptOverride = "") {
   const m = await api.startBot(botId, promptOverride);
   store.metas[m.id] = m;
-  store.transcripts[m.id] = emptyTranscript();
-  store.trajectories[m.id] = emptyTrajectory();
+  seedFreshTranscript(m.id);
   store.settingsOpen = false;
   store.botsOpen = false;
   store.navMode = "bot";
@@ -2543,8 +2553,7 @@ export function openBotPanel(opts?: OpenBotPanelOptions) {
 export async function openBotChat(botId: string) {
   const m = await api.openBotChat(botId);
   store.metas[m.id] = m;
-  if (!store.transcripts[m.id]) store.transcripts[m.id] = emptyTranscript();
-  if (!store.trajectories[m.id]) store.trajectories[m.id] = emptyTrajectory();
+  seedFreshTranscript(m.id);
   store.settingsOpen = false;
   store.botsOpen = false;
   store.navMode = "bot";

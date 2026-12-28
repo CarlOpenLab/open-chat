@@ -2,6 +2,10 @@ export interface ImeKeyEventLike {
   key: string;
   isComposing?: boolean;
   keyCode?: number;
+  shiftKey?: boolean;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
   preventDefault?: () => void;
 }
 
@@ -36,9 +40,16 @@ export function createImeGuard(now: () => number = () => performance.now()): Ime
   let composing = false;
   let postCompositionPending = false;
   let lastCompositionEndAt = 0;
+  // Cache per-event classification so capture-phase and Sender onKeyDown handlers
+  // see the exact same result for a single KeyboardEvent without double-consuming.
+  const consumed = new WeakMap<ImeKeyEventLike, ImeKeydownState>();
 
   function withinPostWindow(): boolean {
     return postCompositionPending && now() - lastCompositionEndAt < POST_COMPOSITION_WINDOW_MS;
+  }
+
+  function hasShortcutModifier(e: ImeKeyEventLike): boolean {
+    return Boolean(e.shiftKey || e.metaKey || e.ctrlKey || e.altKey);
   }
 
   return {
@@ -58,22 +69,27 @@ export function createImeGuard(now: () => number = () => performance.now()): Ime
       }
     },
     isComposing(e: ImeKeyEventLike): boolean {
-      return composing || Boolean(e.isComposing) || e.keyCode === 229 || withinPostWindow();
+      if (composing || Boolean(e.isComposing) || e.keyCode === 229) return true;
+      return !hasShortcutModifier(e) && withinPostWindow();
     },
     consumeKeydown(e: ImeKeyEventLike): ImeKeydownState {
+      const cached = consumed.get(e);
+      if (cached) return cached;
+      let state: ImeKeydownState;
       if (composing || e.isComposing) {
-        return { active: true, postComposition: false };
-      }
-      if (e.keyCode === 229) {
+        state = { active: true, postComposition: false };
+      } else if (e.keyCode === 229) {
         postCompositionPending = false;
-        return { active: true, postComposition: true };
-      }
-      if (withinPostWindow()) {
+        state = { active: true, postComposition: true };
+      } else if (!hasShortcutModifier(e) && withinPostWindow()) {
         postCompositionPending = false;
-        return { active: true, postComposition: true };
+        state = { active: true, postComposition: true };
+      } else {
+        postCompositionPending = false;
+        state = { active: false, postComposition: false };
       }
-      postCompositionPending = false;
-      return { active: false, postComposition: false };
+      consumed.set(e, state);
+      return state;
     },
     reset() {
       composing = false;
@@ -81,6 +97,15 @@ export function createImeGuard(now: () => number = () => performance.now()): Ime
       lastCompositionEndAt = 0;
     },
   };
+}
+
+/**
+ * Returns true when a DOM event target lives inside `@antdv-next/x` Sender's
+ * ProseMirror slot editor rather than footer/toolbar controls.
+ */
+export function isSenderEditorTarget(target: EventTarget | null): boolean {
+  const el = target instanceof Element ? target : null;
+  return Boolean(el?.closest(".antd-sender-input-slot, .ProseMirror"));
 }
 
 /**

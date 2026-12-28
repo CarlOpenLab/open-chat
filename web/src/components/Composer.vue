@@ -8,7 +8,7 @@ import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, wat
 import { api } from "../api";
 import { bindAttachmentFile } from "../attachmentPreview";
 import { effortTierOf, findThoughtOption, flattenThoughtOptions, resolveThoughtOption, type EffortKey } from "../modelOptions";
-import { createImeGuard, handleImeKeydownForSender } from "../imeGuard";
+import { createImeGuard, handleImeKeydownForSender, isSenderEditorTarget } from "../imeGuard";
 import { scheduleScrollSenderCaretIntoView } from "../senderScroll";
 import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldSubmitOnKeydown } from "../sendKey";
 import {
@@ -1011,6 +1011,54 @@ function submit(msgFromSender?: string) {
   senderRef.value?.clear?.();
 }
 
+function onComposerKeydownCapture(e: KeyboardEvent) {
+  if (!isSenderEditorTarget(e.target)) return;
+  const ime = imeGuard.consumeKeydown(e);
+  if (ime.active) {
+    if (handleImeKeydownForSender(e, ime) === false && ime.postComposition) {
+      e.stopPropagation();
+    }
+    return;
+  }
+  if (slashOpen.value) {
+    const count = slashItems.value.length;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      slashDismissed.value = true;
+      return;
+    }
+    if (count > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        slashIndex.value = (slashIndex.value + 1) % count;
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        slashIndex.value = (slashIndex.value - 1 + count) % count;
+        return;
+      }
+      if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const item = slashItems.value[slashIndex.value];
+        if (item) pickSkill(item);
+        return;
+      }
+    }
+  }
+  // Intercept submit in capture phase before prosemirror-view's Safari/WKWebView
+  // 200ms post-composition Enter guard silently drops keydown prior to onKeyDown.
+  if (!props.disabled && shouldSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) submit();
+  }
+}
+
 function onKeydown(e: KeyboardEvent): void | false {
   const ime = imeGuard.consumeKeydown(e);
   if (ime.active) {
@@ -1512,6 +1560,7 @@ defineExpose({ addFiles });
           effectiveDeck !== null ? 'mx-[-1px] mb-[-1px] bg-surface-strong shadow-[0_-2px_12px_rgba(0,0,0,0.1),var(--glass-rim)]' : 'bg-surface shadow-composer',
           dragging ? 'border-ink-solid shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-line-strong',
         ]"
+        @keydown.capture="onComposerKeydownCapture"
         @keyup="onComposerSelectionChange"
         @mouseup="onComposerSelectionChange()"
         @compositionstart.capture="onCompositionStart"

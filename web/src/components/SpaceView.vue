@@ -18,7 +18,7 @@ import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, shallo
 import { api, inApp, spaceArtifactUrl } from "../api";
 import { bindAttachmentFile } from "../attachmentPreview";
 import { createSpaceMarkdownConfig } from "../markdown";
-import { createImeGuard, handleImeKeydownForSender } from "../imeGuard";
+import { createImeGuard, handleImeKeydownForSender, isSenderEditorTarget } from "../imeGuard";
 import { scheduleScrollSenderCaretIntoView } from "../senderScroll";
 import { sendKeyShortcutLabel, senderSubmitTypeFor, shouldSubmitOnKeydown } from "../sendKey";
 import {
@@ -877,32 +877,48 @@ function openMentionPicker() {
 }
 
 function onComposerKeydownCapture(e: KeyboardEvent) {
-  if (imeGuard.isComposing(e)) return;
-  if (!mentionOpen.value || filteredMentionTargets.value.length === 0) return;
-  if (e.key === "ArrowDown") {
-    e.preventDefault();
-    e.stopPropagation();
-    mentionIndex.value = (mentionIndex.value + 1) % filteredMentionTargets.value.length;
+  if (!isSenderEditorTarget(e.target)) return;
+  const ime = imeGuard.consumeKeydown(e);
+  if (ime.active) {
+    if (handleImeKeydownForSender(e, ime) === false && ime.postComposition) {
+      e.stopPropagation();
+    }
     return;
   }
-  if (e.key === "ArrowUp") {
-    e.preventDefault();
-    e.stopPropagation();
-    mentionIndex.value =
-      (mentionIndex.value - 1 + filteredMentionTargets.value.length) % filteredMentionTargets.value.length;
-    return;
+  if (mentionOpen.value && filteredMentionTargets.value.length > 0) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      mentionIndex.value = (mentionIndex.value + 1) % filteredMentionTargets.value.length;
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      mentionIndex.value =
+        (mentionIndex.value - 1 + filteredMentionTargets.value.length) % filteredMentionTargets.value.length;
+      return;
+    }
+    if (e.key === "Enter" || e.key === "Tab") {
+      e.preventDefault();
+      e.stopPropagation();
+      const chosen = filteredMentionTargets.value[mentionIndex.value];
+      if (chosen) insertMentionName(chosen.name);
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      mentionOpen.value = false;
+      return;
+    }
   }
-  if (e.key === "Enter" || e.key === "Tab") {
+  // Intercept submit in capture phase before prosemirror-view's Safari/WKWebView
+  // 200ms post-composition Enter guard silently drops keydown prior to onKeyDown.
+  if (shouldSubmitOnKeydown(store.settings?.sendKey, e, isMac.value)) {
     e.preventDefault();
     e.stopPropagation();
-    const chosen = filteredMentionTargets.value[mentionIndex.value];
-    if (chosen) insertMentionName(chosen.name);
-    return;
-  }
-  if (e.key === "Escape") {
-    e.preventDefault();
-    e.stopPropagation();
-    mentionOpen.value = false;
+    if (!e.repeat) void onSendClick();
   }
 }
 

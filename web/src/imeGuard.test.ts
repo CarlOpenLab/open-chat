@@ -77,4 +77,37 @@ describe("createImeGuard & handleImeKeydownForSender", () => {
       postComposition: false,
     });
   });
+
+  it("allows modified submit shortcuts (Shift+Enter, Cmd+Enter, Ctrl+Enter) immediately after compositionend", () => {
+    let t = 4000;
+    const guard = createImeGuard(() => t);
+
+    for (const mods of [{ shiftKey: true }, { metaKey: true }, { ctrlKey: true }]) {
+      guard.onCompositionStart();
+      guard.onCompositionEnd();
+      t += 5;
+      const ev = { key: "Enter", isComposing: false, keyCode: 13, ...mods };
+      expect(guard.isComposing(ev)).toBe(false);
+      expect(guard.consumeKeydown(ev)).toEqual({ active: false, postComposition: false });
+    }
+  });
+
+  it("returns the same state when capture and bubble handlers inspect the same event", () => {
+    let t = 5000;
+    const guard = createImeGuard(() => t);
+
+    guard.onCompositionStart();
+    guard.onCompositionEnd();
+    t += 3;
+    const trailingEv = { key: "Enter", isComposing: false, keyCode: 13 };
+    expect(guard.consumeKeydown(trailingEv)).toEqual({ active: true, postComposition: true });
+    expect(guard.consumeKeydown(trailingEv)).toEqual({ active: true, postComposition: true });
+
+    // A distinct follow-up Enter event is not blocked.
+    t += 5;
+    expect(guard.consumeKeydown({ key: "Enter", isComposing: false, keyCode: 13 })).toEqual({
+      active: false,
+      postComposition: false,
+    });
+  });
 });
