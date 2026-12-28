@@ -111,6 +111,19 @@ const detectedTailscaleHTTPS = computed(() =>
   (status.value?.endpoints ?? []).find((e) => e.kind === "tailscale" && e.url.startsWith("wss://"))?.url ?? "",
 );
 
+const relayStatusText = computed(() => {
+  switch (status.value?.relayStatus) {
+    case "connected":
+      return "已连接";
+    case "connecting":
+      return "连接中";
+    case "error":
+      return "连接失败";
+    default:
+      return "未连接";
+  }
+});
+
 const currentModeReady = computed<{ ok: boolean; hint: string; target?: string }>(() => {
   const m = remote.value.mode ?? "lan";
   if (m === "lan") {
@@ -142,7 +155,7 @@ const currentModeReady = computed<{ ok: boolean; hint: string; target?: string }
   const relay = (remote.value.relayUrl || "").trim();
   if (!relay) return { ok: false, hint: "请填写自部署 Relay 地址并点击「连接 Relay」" };
   if (status.value?.relayStatus !== "connected") {
-    return { ok: false, hint: `Relay 未连接（${status.value?.relayStatus || "未连接"}）` };
+    return { ok: false, hint: `Relay ${relayStatusText.value}` };
   }
   return { ok: true, hint: "自部署 Relay 中转", target: relay };
 });
@@ -874,7 +887,7 @@ function formatTime(ms?: number): string {
                 "
                 class="!m-0"
               >
-                {{ status?.relayStatus === "connected" ? "Relay 已连接" : status?.relayStatus || "未连接" }}
+                Relay {{ relayStatusText }}
               </Tag>
               <span v-if="status?.relayError" class="text-err truncate">{{ status.relayError }}</span>
             </div>

@@ -187,7 +187,7 @@ func (m *AgentAccessManager) loadAtStartup() {
 		var df agentCredentialsDiskFile
 		if uerr := json.Unmarshal(raw, &df); uerr != nil {
 			m.credentialsTampered = true
-			m.credentialsTamperWarning = "agent_credentials.json 解析失败，已自动停用 Agent 接入，请点击「一键全部吊销」或重新清理凭证后开启"
+			m.credentialsTamperWarning = "agent_credentials.json 解析失败，已自动停用 Agent 接入，请点击「全部吊销」清理凭证后重新开启"
 			m.policy.Enabled = false
 		} else {
 			sigValid := df.Signature != "" && m.verifyBytes("agent-access-credentials", canonicalCredentialsPayload(df.Credentials, df.UpdatedAt), df.Signature)
@@ -762,7 +762,7 @@ func (a *AgentAdmin) SavePolicy(policy AgentAccessPolicy, enableRemote bool) (Ag
 	m.mu.Lock()
 	if next.Enabled && (m.credentialsTampered || m.hasUnverifiedCredentialsLocked()) {
 		m.mu.Unlock()
-		return AgentAccessStatus{}, errors.New("检测到凭证文件存在未确认的异常变更，请先在凭证列表中逐条确认保留或吊销可疑凭证（或一键全部吊销）后再开启接入")
+		return AgentAccessStatus{}, errors.New("检测到凭证文件存在未确认的异常变更，请先在凭证列表中逐条确认保留或吊销可疑凭证（或点击「全部吊销」）后再开启接入")
 	}
 	wasEnabled := m.policy.Enabled
 	prevMode := m.policy.PermissionMode
