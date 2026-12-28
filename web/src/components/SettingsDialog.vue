@@ -12,6 +12,7 @@ import {
   InfoCircleOutlined,
   KeyOutlined,
   PlusOutlined,
+  QuestionCircleOutlined,
   ReloadOutlined,
   SettingOutlined,
   SwapOutlined,
@@ -22,7 +23,7 @@ import { api, inApp, isLocalDesktopAgentAdminAvailable } from "../api";
 import { LOGO_COLOR_PRESETS, logoColorPresetOf, normalizeLogoColor, type LogoColorValue } from "../logoColor";
 import { creditOf, flattenModels, isFreeCredit, resolveModelLabel } from "../modelOptions";
 import { sendTestNotification } from "../notify";
-import { SEND_KEY_MODES, normalizeSendKey, sendKeyOptionLabel } from "../sendKey";
+import { SEND_KEY_MODES, normalizeSendKey, sendKeyNewlineLabel, sendKeyOptionLabel, sendKeyShortcutLabel } from "../sendKey";
 import {
   CHAT_WIDTH_DEFAULT,
   CHAT_WIDTH_MAX,
@@ -911,21 +912,21 @@ const navGroups = [
   {
     label: "Agent",
     items: [
-      { key: "agents", label: "ACP 供应商", desc: "启停内置 Agent、覆盖启动命令或添加自定义 ACP 命令", icon: ApiOutlined },
-      { key: "updates", label: "Agent 管理", desc: "按本机环境安装、原渠道升级或卸载 Agent", icon: AppstoreOutlined },
+      { key: "agents", label: "ACP 供应商", desc: "启停、启动命令与默认模型", icon: ApiOutlined },
+      { key: "updates", label: "Agent 管理", desc: "安装、更新与卸载本机 Agent", icon: AppstoreOutlined },
     ],
   },
   {
     label: "应用",
     items: [
-      { key: "general", label: "通用", desc: "文件预览、发送快捷键与运行环境", icon: SettingOutlined },
-      { key: "transfer", label: "导入与导出", desc: "按 Agent 勾选迁移聊天会话，保留完整记录", icon: SwapOutlined },
-      { key: "appearance", label: "外观", desc: "浅色深色、背景质感、Logo 配色与会话宽度", icon: BgColorsOutlined },
-      { key: "terminal", label: "终端", desc: "终端字体、字号、行高、光标样式与默认 Shell", icon: CodeOutlined },
-      { key: "notify", label: "通知", desc: "站内汇总、待确认提醒、会话完成通知与提示音", icon: BellOutlined },
-      { key: "remote", label: "远程控制", desc: "零服务器端到端加密远程访问、扫码配对与手机审批通知", icon: CloudServerOutlined },
-      { key: "agent-access", label: "Agent 接入", desc: "外部 Agent（MCP / CLI）任务网关策略与桌面凭证管理", icon: KeyOutlined, desktopLocalOnly: true },
-      { key: "about", label: "关于", desc: "版本信息与软件更新", icon: InfoCircleOutlined },
+      { key: "general", label: "通用", desc: "文件预览、输入与运行环境", icon: SettingOutlined },
+      { key: "transfer", label: "导入与导出", desc: "在 Agent 与迁移包之间迁移会话", icon: SwapOutlined },
+      { key: "appearance", label: "外观", desc: "主题、背景、Logo 与会话宽度", icon: BgColorsOutlined },
+      { key: "terminal", label: "终端", desc: "字体、光标与默认 Shell", icon: CodeOutlined },
+      { key: "notify", label: "通知", desc: "站内提醒与系统通知", icon: BellOutlined },
+      { key: "remote", label: "远程控制", desc: "端到端加密远程访问与配对", icon: CloudServerOutlined },
+      { key: "agent-access", label: "Agent 接入", desc: "外部任务接入与凭证管理", icon: KeyOutlined, desktopLocalOnly: true },
+      { key: "about", label: "关于", desc: "版本与软件更新", icon: InfoCircleOutlined },
     ],
   },
 ];
@@ -1057,7 +1058,7 @@ const activeNav = computed(() => {
           <!-- ACP Providers -->
           <div v-if="tab === 'agents'" class="flex flex-col gap-2.5">
             <div class="flex items-center justify-between gap-2">
-              <span class="text-[11.5px] text-ink-3">默认启动模型仅作用于普通对话，不影响 Bot 与协作空间配置</span>
+              <span class="text-[11.5px] text-ink-3">默认模型仅用于普通对话（不含 Bot 与协作空间）</span>
               <button
                 type="button"
                 class="inline-flex items-center gap-1 border-0 bg-transparent text-ink-2 cursor-pointer text-[12px] px-1.5 py-[2px] rounded-[6px] flex-none transition-colors duration-120 hover:bg-hover hover:text-ink"
@@ -1122,7 +1123,7 @@ const activeNav = computed(() => {
               >
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-1 text-[11.5px] text-ink-2 flex-none">
-                    <span>默认启动模型</span>
+                    <span>默认模型</span>
                     <Tooltip v-if="a.available" title="刷新该 Agent 的可用模型列表">
                       <button
                         type="button"
@@ -1161,9 +1162,12 @@ const activeNav = computed(() => {
                 </div>
 
                 <div v-if="a.id === 'codebuddy'" class="flex items-center justify-between gap-2">
-                  <Tooltip title="自动模式会读取终端环境变量与 ~/.codebuddy/settings.json；若无法自动区分国内站/国际站，可在此手动指定">
-                    <span class="text-[11.5px] text-ink-2 flex-none cursor-help">登录环境</span>
-                  </Tooltip>
+                  <span class="inline-flex items-center gap-1 text-[11.5px] text-ink-2 flex-none">
+                    登录环境
+                    <Tooltip title="自动模式读取环境变量与 ~/.codebuddy/settings.json，识别不准时可手动指定">
+                      <QuestionCircleOutlined class="text-ink-3 text-[11px] cursor-help" />
+                    </Tooltip>
+                  </span>
                   <div
                     class="inline-flex items-center gap-[2px] p-[2px] rounded-[7px] bg-modal border border-solid border-line-strong"
                     role="radiogroup"
@@ -1244,10 +1248,9 @@ const activeNav = computed(() => {
                     已检测 {{ inspectedCount }}/{{ MANAGED_AGENT_SPECS.length }}
                   </span>
                 </div>
-                <div class="text-[11.5px] text-ink-3 mt-[1px]">每个 Agent 独立检测与更新，检测完成即可直接操作</div>
               </div>
             <div class="inline-flex items-center gap-2 flex-none">
-              <Tooltip title="开启后允许 mise upgrade --bump 改写全局 config.toml 中钉死的版本号">
+              <Tooltip title="允许 mise 升级时改写全局 config.toml 中锁定的版本号（mise upgrade --bump）">
                 <label class="inline-flex items-center gap-[5px] text-[11.5px] text-ink-3 cursor-pointer">
                   <span>mise bump</span>
                   <Switch v-model:checked="miseBump" size="small" :disabled="anyUpgrading" />
@@ -1449,7 +1452,7 @@ const activeNav = computed(() => {
                 <div class="flex items-center justify-between gap-2 text-[11px]">
                   <span class="text-ink-2 truncate">
                     {{ progressOf(row.id)?.message || "正在处理…" }}
-                    <span v-if="isQuietDownloading(row.id)" class="text-ink-3">（大包下载/解压中，请稍候…）</span>
+                    <span v-if="isQuietDownloading(row.id)" class="text-ink-3">（大包下载中，请稍候…）</span>
                   </span>
                   <div class="inline-flex items-center gap-2 flex-none">
                     <span v-if="opStartedAt[row.id]" class="text-ink-3 font-mono">
@@ -1552,10 +1555,7 @@ const activeNav = computed(() => {
           <!-- Appearance -->
           <div v-else-if="tab === 'appearance' && local" class="flex flex-col gap-5">
           <section class="flex flex-col gap-2.5">
-            <div>
-              <div class="text-[13px] fw-550 text-ink">外观模式</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">切换浅色、深色或跟随系统外观，点击可实时预览</div>
-            </div>
+            <div class="text-[13px] fw-550 text-ink">外观模式</div>
             <div class="grid grid-cols-3 gap-2.5" role="radiogroup" aria-label="外观模式">
               <button
                 type="button"
@@ -1663,10 +1663,7 @@ const activeNav = computed(() => {
           </section>
 
           <section class="flex flex-col gap-2.5 pt-4 border-0 border-t border-solid border-line">
-            <div>
-              <div class="text-[13px] fw-550 text-ink">背景风格</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">默认使用纯净纯色背景，喜欢柔和光晕与毛玻璃质感时可切换为弥散渐变</div>
-            </div>
+            <div class="text-[13px] fw-550 text-ink">背景风格</div>
             <div class="grid grid-cols-2 gap-3" role="radiogroup" aria-label="背景风格">
               <button
                 type="button"
@@ -1694,7 +1691,7 @@ const activeNav = computed(() => {
                 <div class="flex items-center justify-between gap-2 px-0.5">
                   <div class="min-w-0">
                     <div class="text-[12.5px] fw-550 text-ink">纯净纯色</div>
-                    <div class="text-[11px] text-ink-3 mt-[1px]">无渐变光晕与模糊，简洁专注</div>
+                    <div class="text-[11px] text-ink-3 mt-[1px]">简洁纯色，无渐变光晕</div>
                   </div>
                   <span
                     class="w-3.5 h-3.5 rounded-full border border-solid inline-grid place-items-center flex-none transition-colors"
@@ -1735,7 +1732,7 @@ const activeNav = computed(() => {
                 <div class="flex items-center justify-between gap-2 px-0.5">
                   <div class="min-w-0">
                     <div class="text-[12.5px] fw-550 text-ink">弥散渐变</div>
-                    <div class="text-[11px] text-ink-3 mt-[1px]">柔和光晕与亚克力毛玻璃质感</div>
+                    <div class="text-[11px] text-ink-3 mt-[1px]">柔和光晕与毛玻璃质感</div>
                   </div>
                   <span
                     class="w-3.5 h-3.5 rounded-full border border-solid inline-grid place-items-center flex-none transition-colors"
@@ -1751,10 +1748,7 @@ const activeNav = computed(() => {
           </section>
 
           <section class="flex flex-col gap-2.5 pt-4 border-0 border-t border-solid border-line">
-            <div>
-              <div class="text-[13px] fw-550 text-ink">Logo 配色</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">自定义 Vane 标志颜色，同步应用于应用图标、启动页与标签页，点击可实时预览</div>
-            </div>
+            <div class="text-[13px] fw-550 text-ink">Logo 配色</div>
             <div class="rounded-[11px] border border-solid border-line bg-hover px-3.5 py-3 flex items-center justify-between gap-3 flex-wrap">
               <div class="flex items-center gap-2.5 min-w-0">
                 <VaneLogo :size="36" class="flex-none shadow-card" />
@@ -1794,7 +1788,7 @@ const activeNav = computed(() => {
           <section class="flex flex-col gap-2.5 pt-4 border-0 border-t border-solid border-line">
             <div>
               <div class="text-[13px] fw-550 text-ink">会话宽度</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">消息区与输入框的最大宽度，拖动滑块可实时预览</div>
+              <div class="text-[11.5px] text-ink-3 mt-[1px]">消息区与输入框的最大宽度</div>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
               <button
@@ -1829,7 +1823,7 @@ const activeNav = computed(() => {
           <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
             <div class="flex-1 min-w-0">
               <div class="text-[13px] fw-530">文件预览方式</div>
-              <div class="text-[11.5px] text-ink-3 mt-[1px]">默认在「文件」标签页内分栏打开，也可切换为浮层 / 独立窗口</div>
+              <div class="text-[11.5px] text-ink-3 mt-[1px]">在右侧分栏或浮层窗口中预览文件</div>
             </div>
             <div class="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-hover border border-solid border-line-strong flex-none" role="radiogroup" aria-label="文件预览方式">
               <button
@@ -1863,7 +1857,7 @@ const activeNav = computed(() => {
             <div class="flex-1 min-w-0">
               <div class="text-[13px] fw-530">发送快捷键</div>
               <div class="text-[11.5px] text-ink-3 mt-[1px]">
-                输入框内按 Enter、Shift + Enter 或 {{ isMac ? "⌘ + Enter" : "Ctrl + Enter" }} 发送
+                按 {{ sendKeyShortcutLabel(local.sendKey, isMac) }} 发送，{{ sendKeyNewlineLabel(local.sendKey) }} 换行
               </div>
             </div>
             <div class="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-hover border border-solid border-line-strong flex-none self-start sm:self-auto" role="radiogroup" aria-label="发送快捷键">
@@ -1890,7 +1884,7 @@ const activeNav = computed(() => {
             <div class="flex-1 min-w-0">
               <div class="text-[13px] fw-530">Node.js 路径</div>
               <div class="text-[11.5px] text-ink-3 mt-[1px]">
-                {{ store.boot?.nodeError || `当前 ${store.boot?.nodeVersion || "未检测到"}，留空默认读 PATH` }}
+                {{ store.boot?.nodeError || `当前 ${store.boot?.nodeVersion || "未检测到"} · 留空使用 PATH` }}
               </div>
             </div>
             <Input v-model:value="local.nodePath" size="small" placeholder="默认 PATH" class="font-mono w-[210px]" />
@@ -1902,15 +1896,15 @@ const activeNav = computed(() => {
             <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
               <div class="flex-1 min-w-0">
                 <div class="text-[13px] fw-530">站内通知</div>
-                <div class="text-[11.5px] text-ink-3 mt-[1px]">在侧栏铃铛里汇总待确认、失败与已完成的会话，关闭后不再显示铃铛</div>
+                <div class="text-[11.5px] text-ink-3 mt-[1px]">侧栏铃铛汇总待确认与已完成的会话</div>
               </div>
               <Switch v-model:checked="local.notifyInApp" size="small" />
             </section>
           <template v-if="store.boot?.mode === 'desktop'">
             <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
               <div class="flex-1 min-w-0">
-                <div class="text-[13px] fw-530">待确认通知（Need You）</div>
-                <div class="text-[11.5px] text-ink-3 mt-[1px]">窗口在后台或切到其他对话时，Agent 等待确认立即发出系统通知</div>
+                <div class="text-[13px] fw-530">待确认通知</div>
+                <div class="text-[11.5px] text-ink-3 mt-[1px]">后台或非当前会话等待确认时发出系统通知</div>
               </div>
               <Switch v-model:checked="local.notifyNeedYou" size="small" />
             </section>
@@ -1918,7 +1912,7 @@ const activeNav = computed(() => {
             <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
               <div class="flex-1 min-w-0">
                 <div class="text-[13px] fw-530">会话完成通知</div>
-                <div class="text-[11.5px] text-ink-3 mt-[1px]">窗口在后台或非当前对话完成回复、执行出错时发出系统通知</div>
+                <div class="text-[11.5px] text-ink-3 mt-[1px]">后台或非当前会话完成或出错时发出系统通知</div>
               </div>
               <Switch v-model:checked="local.notifyTurnDone" size="small" />
             </section>
@@ -1926,7 +1920,6 @@ const activeNav = computed(() => {
             <section class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
               <div class="flex-1 min-w-0">
                 <div class="text-[13px] fw-530">通知提示音</div>
-                <div class="text-[11.5px] text-ink-3 mt-[1px]">系统桌面通知附带提示音</div>
               </div>
               <div class="inline-flex items-center gap-[10px] flex-none">
                 <Button
@@ -1962,7 +1955,7 @@ const activeNav = computed(() => {
             <section v-if="store.boot?.mode === 'desktop'" class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line last-of-type:border-b-0">
               <div class="flex-1 min-w-0">
                 <div class="text-[13px] fw-530">软件更新</div>
-                <div class="text-[11.5px] text-ink-3 mt-[1px]">每日自动检查一次，发现新版本会弹窗提示</div>
+                <div class="text-[11.5px] text-ink-3 mt-[1px]">每日自动检查新版本</div>
               </div>
               <Button size="small" @click="checkUpdates">检查更新</Button>
             </section>
@@ -1976,9 +1969,8 @@ const activeNav = computed(() => {
                 <span>请改用 Vane 启动</span>
               </div>
               <div class="mt-1.5">
-                检测到你仍通过旧启动器 <code class="font-mono">x-chat.exe</code> 运行本应用。自 0.1.0 起已停止对
-                <code class="font-mono">x-chat.exe</code> 的应用内自动更新兼容，请下载并安装最新版 Vane 安装器，改用
-                <code class="font-mono">Vane.exe</code> 启动（本地配置与历史记录会自动保留）。
+                当前仍通过旧启动器 <code class="font-mono">x-chat.exe</code> 运行，已不再支持自动更新。请安装新版
+                <code class="font-mono">Vane.exe</code>（配置与历史记录自动保留）。
               </div>
               <Button class="mt-2" size="small" @click="openExternalUrl(DOWNLOAD_URL)">下载安装器</Button>
             </div>

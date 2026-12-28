@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { MinusOutlined, PlusOutlined, UndoOutlined } from "@antdv-next/icons";
-import { AutoComplete, Input, Select, Switch } from "antdv-next";
+import { MinusOutlined, PlusOutlined, QuestionCircleOutlined, UndoOutlined } from "@antdv-next/icons";
+import { AutoComplete, Input, Select, Switch, Tooltip } from "antdv-next";
 import { computed, onMounted, ref } from "vue";
 import { store } from "../store";
 import {
@@ -202,7 +202,7 @@ const glyphClock = "\uF017";
       <div class="flex items-center justify-between gap-2 pb-2 border-0 border-b border-solid border-line">
         <div>
           <div class="text-[13px] fw-550 text-ink">终端排版</div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">修改后实时预览，并同步应用到已打开的终端</div>
+          <div class="text-[11.5px] text-ink-3 mt-[1px]">实时应用到已打开的终端</div>
         </div>
         <button
           type="button"
@@ -217,7 +217,6 @@ const glyphClock = "\uF017";
       <div class="flex items-center gap-[14px] py-[11px] border-0 border-b border-solid border-line">
         <div class="flex-1 min-w-0">
           <div class="text-[13px] fw-530 text-ink">字体大小</div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">终端文字字号（{{ TERMINAL_FONT_SIZE_MIN }} – {{ TERMINAL_FONT_SIZE_MAX }} px）</div>
         </div>
         <div class="inline-flex items-center gap-1.5 flex-none">
           <button
@@ -263,8 +262,12 @@ const glyphClock = "\uF017";
 
       <div class="flex items-center gap-[14px] py-[11px] border-0 border-b border-solid border-line">
         <div class="flex-1 min-w-0">
-          <div class="text-[13px] fw-530 text-ink">字体家族</div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">支持 Nerd Font / Powerline 字体，可直接输入任意系统字体名或逗号分隔列表</div>
+          <div class="flex items-center gap-1.5 text-[13px] fw-530 text-ink">
+            <span>字体</span>
+            <Tooltip title="支持 Nerd Font / Powerline 字体，也可直接输入系统字体名（逗号分隔多个）">
+              <QuestionCircleOutlined class="text-ink-3 text-[11.5px] font-normal cursor-help" />
+            </Tooltip>
+          </div>
         </div>
         <div class="w-[240px] flex-none">
           <AutoComplete
@@ -301,7 +304,6 @@ const glyphClock = "\uF017";
       <div class="flex items-center gap-[14px] py-[11px] border-0 border-b border-solid border-line">
         <div class="flex-1 min-w-0">
           <div class="text-[13px] fw-530 text-ink">行高</div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">行间距倍率（{{ TERMINAL_LINE_HEIGHT_MIN.toFixed(1) }} – {{ TERMINAL_LINE_HEIGHT_MAX.toFixed(1) }}）</div>
         </div>
         <div class="inline-flex items-center gap-1.5 flex-none">
           <button
@@ -351,7 +353,6 @@ const glyphClock = "\uF017";
       <div class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line">
         <div class="flex-1 min-w-0">
           <div class="text-[13px] fw-530 text-ink">光标样式</div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">选择终端输入光标的外观形态</div>
         </div>
         <div
           class="inline-flex items-center gap-[2px] p-[3px] rounded-[9px] bg-hover border border-solid border-line-strong flex-none"
@@ -380,15 +381,13 @@ const glyphClock = "\uF017";
       <div class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line">
         <div class="flex-1 min-w-0">
           <div class="text-[13px] fw-530 text-ink">光标闪烁</div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">开启后终端输入光标会周期性闪烁</div>
         </div>
         <Switch :checked="resolved.cursorBlink" size="small" @change="setCursorBlink" />
       </div>
 
       <div class="flex items-center gap-[14px] py-[10px] border-0 border-b border-solid border-line">
         <div class="flex-1 min-w-0">
-          <div class="text-[13px] fw-530 text-ink">滚动缓冲区</div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">单个终端保留的最大历史输出行数</div>
+          <div class="text-[13px] fw-530 text-ink">滚动缓冲行数</div>
         </div>
         <Select
           :value="resolved.scrollback"
@@ -402,7 +401,7 @@ const glyphClock = "\uF017";
       <div class="flex items-center gap-[14px] py-[10px]">
         <div class="flex-1 min-w-0">
           <div class="text-[13px] fw-530 text-ink">默认 Shell</div>
-          <div class="text-[11.5px] text-ink-3 mt-[1px]">留空自动检测系统默认 Shell，修改后对新建终端生效</div>
+          <div class="text-[11.5px] text-ink-3 mt-[1px]">留空自动检测；修改后对新建终端生效</div>
         </div>
         <Input
           v-model:value="shellValue"
@@ -417,7 +416,7 @@ const glyphClock = "\uF017";
     <!-- Live Preview -->
     <section class="rounded-[10px] border border-solid border-line overflow-hidden bg-term">
       <div class="px-3 py-2 border-0 border-b border-solid border-line bg-hover flex items-center justify-between gap-2">
-        <span class="text-[11.5px] fw-550 text-ink-2">终端外观预览</span>
+        <span class="text-[11.5px] fw-550 text-ink-2">实时预览</span>
         <span class="text-[11px] font-mono text-ink-3 truncate max-w-[320px]" :title="resolved.fontFamily">
           {{ resolved.rawFontFamily || "默认字体栈" }} · {{ resolved.fontSize }}px / {{ resolved.lineHeight }}
         </span>

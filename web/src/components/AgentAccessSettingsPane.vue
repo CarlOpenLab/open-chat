@@ -5,11 +5,25 @@ import {
   FolderOpenOutlined,
   KeyOutlined,
   PlusOutlined,
+  QuestionCircleOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
-  WarningOutlined,
 } from "@antdv-next/icons";
-import { Alert, Button, Checkbox, Input, InputNumber, Modal, Radio, RadioGroup, Select, Switch, Tag, message } from "antdv-next";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Input,
+  InputNumber,
+  Modal,
+  Radio,
+  RadioGroup,
+  Select,
+  Switch,
+  Tag,
+  Tooltip,
+  message,
+} from "antdv-next";
 import { computed, onMounted, ref } from "vue";
 import { agentAdmin, api, isLocalDesktopAgentAdminAvailable } from "../api";
 import { refreshRemoteStatus, store } from "../store";
@@ -204,7 +218,7 @@ function confirmCredential(credentialId: string, name: string) {
   Modal.confirm({
     centered: true,
     title: `确认保留凭证「${name}」？`,
-    content: "无法判断这条凭证的哈希是否已被外部替换；若不确定来源，强烈建议直接吊销并重新生成新凭证。",
+    content: "无法确认该凭证哈希未被篡改；如不确定来源，建议吊销后重新生成。",
     okText: "确认保留",
     okButtonProps: { danger: true },
     cancelText: "取消",
@@ -227,7 +241,7 @@ function confirmRevoke(credentialId: string, name: string) {
   Modal.confirm({
     centered: true,
     title: `吊销凭证「${name}」？`,
-    content: "吊销后将立即断开该凭证的所有连接，并取消其名下全部运行中的外部任务。",
+    content: "将立即断开该凭证的连接，并取消其运行中的外部任务。",
     okText: "确认吊销",
     okButtonProps: { danger: true },
     cancelText: "取消",
@@ -251,7 +265,7 @@ function confirmRevokeAll() {
   Modal.confirm({
     centered: true,
     title: "一键吊销全部 Agent 凭证？",
-    content: "将吊销所有活跃与未确认凭证（并重置损坏的凭证文件），立即断开全部外部 Agent 连接并取消所有运行中的外部任务。",
+    content: "将吊销全部凭证，立即断开所有外部连接并取消运行中的外部任务。",
     okText: "全部吊销",
     okButtonProps: { danger: true },
     cancelText: "取消",
@@ -296,7 +310,7 @@ onMounted(() => {
       type="info"
       show-icon
       message="仅支持本地桌面端管理"
-      description="出于安全隔离，Agent 接入策略与凭证只能在目标机器的本地桌面端创建和修改；远程控制与无桌面 serve 模式均不可访问。"
+      description="策略与凭证只能在目标机器的本地桌面端修改，远程控制与 serve 模式不可用。"
     />
 
     <template v-else>
@@ -311,17 +325,15 @@ onMounted(() => {
       <!-- Master Switch & Remote Bridge Status -->
       <section class="rounded-[10px] border border-solid border-line bg-hover/50 p-3.5 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-3">
-          <div class="min-w-0">
-            <div class="text-[13px] font-semibold text-ink flex items-center gap-2">
-              <SafetyCertificateOutlined class="text-ink-2" />
-              <span>启用外部 Agent 接入</span>
-              <Tag v-if="status?.activeConnections" color="processing" class="m-0">
-                {{ status.activeConnections }} 个连接
-              </Tag>
-            </div>
-            <div class="text-[11.5px] text-ink-3 mt-0.5">
-              允许外部 MCP / CLI 客户端凭本机桌面签发的凭证提交受限任务单。关闭后立即断开全部连接并取消运行中外部任务。
-            </div>
+          <div class="min-w-0 flex items-center gap-2">
+            <SafetyCertificateOutlined class="text-ink-2" />
+            <span class="text-[13px] font-semibold text-ink">启用外部 Agent 接入</span>
+            <Tooltip title="允许外部 MCP / CLI 客户端凭本机签发的凭证提交任务；关闭后立即断开全部连接并取消运行中的外部任务">
+              <QuestionCircleOutlined class="text-ink-3 text-[12px] cursor-help" />
+            </Tooltip>
+            <Tag v-if="status?.activeConnections" color="processing" class="m-0">
+              {{ status.activeConnections }} 个连接
+            </Tag>
           </div>
           <Switch v-model:checked="draft.enabled" />
         </div>
@@ -330,8 +342,7 @@ onMounted(() => {
           v-if="draft.enabled && status && !status.remoteEnabled"
           type="warning"
           show-icon
-          message="远程控制总开关尚未开启"
-          description="Agent 接入复用 RFC 0001 的端到端加密监听与中继通道，需要开启远程控制才能接受外部连接。"
+          message="需开启远程控制才能接受外部连接"
         >
           <template #action>
             <Button size="small" type="primary" :loading="saving" @click="savePolicy(true)">
@@ -342,39 +353,33 @@ onMounted(() => {
       </section>
 
       <!-- Permission Mode -->
-      <section class="rounded-[10px] border border-solid border-line bg-modal p-3.5 flex flex-col gap-2.5">
-        <div class="text-[13px] font-semibold text-ink">权限审批策略</div>
+      <section class="rounded-[10px] border border-solid border-line bg-modal p-3.5 flex flex-col gap-2">
+        <div class="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+          <span>权限审批策略</span>
+          <Tooltip title="策略与凭证由本机桌面端独立管理。注意：目录白名单并非 OS 级沙箱，同系统用户下的代码仍受系统权限约束。">
+            <QuestionCircleOutlined class="text-ink-3 text-[12px] font-normal cursor-help" />
+          </Tooltip>
+        </div>
         <RadioGroup v-model:value="draft.permissionMode" class="flex flex-col gap-2">
           <Radio value="passthrough">
-            <span class="font-medium text-ink">透传审批（passthrough，默认）</span>
-            <div class="text-[11.5px] text-ink-3 ml-0.5 mt-0.5">
-              ACP 权限请求透传给持有该 token 的调用方审批（仅允许单次批准/拒绝，机主也可在本机先到先得审批）。
-              <span class="text-warn">持有该 token 的一方可以批准外部任务执行命令/操作。</span>
-            </div>
+            <span class="font-medium text-ink">透传审批（默认）</span>
+            <span class="text-[11.5px] text-ink-3 ml-2">由 Token 持有方审批操作，本机也可处理</span>
           </Radio>
           <Radio value="auto">
-            <span class="font-medium text-ink">本机自动批准（auto）</span>
-            <div class="text-[11.5px] text-ink-3 ml-0.5 mt-0.5">
-              外部任务发出的工具权限请求由本机自动放行（Pi / Oh My Pi 仅此模式可用）。
-            </div>
+            <span class="font-medium text-ink">本机自动批准</span>
+            <span class="text-[11.5px] text-ink-3 ml-2">自动放行权限请求（Pi / Oh My Pi 仅支持此模式）</span>
           </Radio>
         </RadioGroup>
-        <div class="text-[11px] text-ink-3 flex items-start gap-1.5 pt-1 border-0 border-t border-solid border-line">
-          <WarningOutlined class="text-warn mt-0.5 flex-none" />
-          <span>
-            策略与凭证保存在独立文件中（启动时加载、运行期不重读磁盘，且不提供 CLI / HTTP 签发接口）。但同系统用户下运行的代码仍受 OS 用户权限边界约束，目录白名单并非 OS 沙箱。
-          </span>
-        </div>
       </section>
 
       <!-- AllowRoots -->
       <section class="rounded-[10px] border border-solid border-line bg-modal p-3.5 flex flex-col gap-2.5">
         <div class="flex items-center justify-between gap-2">
-          <div>
-            <div class="text-[13px] font-semibold text-ink">允许的工作目录白名单（AllowRoots）</div>
-            <div class="text-[11.5px] text-ink-3 mt-0.5">
-              外部任务仅允许在以下目录及其子目录内执行（自动拦截 Vane 自身配置目录；注意这不是 OS 级沙箱）。
-            </div>
+          <div class="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+            <span>工作目录白名单</span>
+            <Tooltip title="外部任务仅能在白名单目录及其子目录内执行，自动排除 Vane 配置目录（非 OS 级沙箱）">
+              <QuestionCircleOutlined class="text-ink-3 text-[12px] font-normal cursor-help" />
+            </Tooltip>
           </div>
           <Button size="small" @click="pickRootFolder">
             <template #icon><FolderOpenOutlined /></template>
@@ -386,7 +391,7 @@ onMounted(() => {
           <Input
             v-model:value="manualRoot"
             size="small"
-            placeholder="输入绝对路径后回车或点击添加，例如 /Users/you/projects"
+            placeholder="输入绝对路径，如 /Users/you/projects"
             @pressEnter="addManualRoot"
           />
           <Button size="small" @click="addManualRoot">
@@ -395,8 +400,8 @@ onMounted(() => {
           </Button>
         </div>
 
-        <div v-if="draft.allowRoots.length === 0" class="text-[12px] text-ink-3 py-1">
-          暂未配置允许目录（空列表将拒绝所有外部任务提交）。
+        <div v-if="draft.allowRoots.length === 0" class="text-[12px] text-ink-3 py-0.5">
+          未添加目录时，将拒绝所有外部任务提交
         </div>
         <div v-else class="flex flex-col gap-1.5">
           <div
@@ -414,11 +419,11 @@ onMounted(() => {
 
       <!-- Allowed Agents & Quotas -->
       <section class="rounded-[10px] border border-solid border-line bg-modal p-3.5 flex flex-col gap-3">
-        <div>
-          <div class="text-[13px] font-semibold text-ink">允许的本地 Agent</div>
-          <div class="text-[11.5px] text-ink-3 mt-0.5">
-            勾选允许外部任务调用的本地 ACP Agent（不勾选则拒绝提交）。
-          </div>
+        <div class="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+          <span>允许的本地 Agent</span>
+          <Tooltip title="勾选允许外部任务调用的本地 Agent，不勾选则拒绝提交">
+            <QuestionCircleOutlined class="text-ink-3 text-[12px] font-normal cursor-help" />
+          </Tooltip>
         </div>
         <div class="grid grid-cols-2 gap-2">
           <label
@@ -431,18 +436,20 @@ onMounted(() => {
               @change="(e: any) => toggleAllowedAgent(a.id, Boolean(e?.target?.checked))"
             />
             <span class="truncate flex-1">{{ a.name }}</span>
-            <Tag v-if="isPiAgent(a.id)" color="warning" class="m-0 text-[10.5px]">仅 auto</Tag>
+            <Tooltip v-if="isPiAgent(a.id)" title="仅支持「本机自动批准」模式">
+              <Tag color="warning" class="m-0 text-[10.5px]">仅自动批准</Tag>
+            </Tooltip>
             <Tag v-else-if="!a.available" class="m-0 text-[10.5px]">未安装</Tag>
           </label>
         </div>
 
         <div class="grid grid-cols-2 gap-3 pt-2 border-0 border-t border-solid border-line">
           <div class="flex flex-col gap-1">
-            <span class="text-[12px] text-ink-2">单凭证最大并发任务数</span>
+            <span class="text-[12px] text-ink-2">单凭证并发上限</span>
             <InputNumber v-model:value="draft.maxConcurrentTasks" :min="1" :max="100" size="small" class="w-full" />
           </div>
           <div class="flex flex-col gap-1">
-            <span class="text-[12px] text-ink-2">每分钟最大提交次数</span>
+            <span class="text-[12px] text-ink-2">每分钟提交上限</span>
             <InputNumber v-model:value="draft.maxSubmitsPerMinute" :min="1" :max="600" size="small" class="w-full" />
           </div>
         </div>
@@ -461,14 +468,12 @@ onMounted(() => {
       <!-- Credentials Management -->
       <section class="rounded-[10px] border border-solid border-line bg-modal p-3.5 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
-          <div>
-            <div class="text-[13px] font-semibold text-ink flex items-center gap-1.5">
-              <KeyOutlined class="text-ink-2" />
-              <span>访问凭证（仅桌面端签发）</span>
-            </div>
-            <div class="text-[11.5px] text-ink-3 mt-0.5">
-              凭证仅在生成瞬间展示一次明文，本机只保存 SHA-256 哈希。
-            </div>
+          <div class="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+            <KeyOutlined class="text-ink-2" />
+            <span>访问凭证</span>
+            <Tooltip title="凭证明文仅在生成时展示一次，本机只保存哈希；仅在本地桌面端签发与管理">
+              <QuestionCircleOutlined class="text-ink-3 text-[12px] font-normal cursor-help" />
+            </Tooltip>
           </div>
           <Button
             v-if="activeCredentialsCount > 0 || status?.credentialsTamperWarning"
@@ -477,7 +482,7 @@ onMounted(() => {
             :loading="revokingAll"
             @click="confirmRevokeAll"
           >
-            一键全部吊销
+            全部吊销
           </Button>
         </div>
 
@@ -485,7 +490,7 @@ onMounted(() => {
           <Input
             v-model:value="newCredName"
             size="small"
-            placeholder="凭证名称，例如 Claude Desktop / CI Runner"
+            placeholder="凭证名称，如 Claude Desktop"
             class="flex-1"
             @pressEnter="createCredential"
           />
@@ -496,8 +501,8 @@ onMounted(() => {
           </Button>
         </div>
 
-        <div v-if="(status?.credentials?.length ?? 0) === 0" class="text-[12px] text-ink-3 py-1">
-          还没有签发过任何 Agent 凭证。
+        <div v-if="(status?.credentials?.length ?? 0) === 0" class="text-[12px] text-ink-3 py-0.5">
+          暂无凭证
         </div>
         <div v-else class="flex flex-col gap-1.5">
           <div
@@ -524,7 +529,7 @@ onMounted(() => {
                     cred.status === "active"
                       ? "有效"
                       : cred.status === "unverified"
-                        ? "待确认（已隔离）"
+                        ? "待确认"
                         : cred.status === "expired"
                           ? "已过期"
                           : "已吊销"
@@ -575,8 +580,8 @@ onMounted(() => {
         <Alert
           type="warning"
           show-icon
-          message="请立即妥善保存 Token"
-          description="关闭此弹窗后无法再次查看明文 Token。请通过环境变量 VANE_TOKEN 或 0600 权限文件传入，切勿写在命令行明文参数中。"
+          message="请立即保存 Token，关闭后无法再次查看"
+          description="建议通过环境变量 VANE_TOKEN 传入，避免明文写在命令行参数中。"
         />
 
         <div class="flex flex-col gap-1">

@@ -11,12 +11,13 @@ import {
   LinkOutlined,
   PlusOutlined,
   QrcodeOutlined,
+  QuestionCircleOutlined,
   ReloadOutlined,
   RightOutlined,
   SafetyCertificateOutlined,
   SendOutlined,
 } from "@antdv-next/icons";
-import { Button, Input, Segmented, Select, Switch, Tag, message } from "antdv-next";
+import { Button, Input, Segmented, Select, Switch, Tag, Tooltip, message } from "antdv-next";
 import QRCode from "qrcode";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { api, inApp } from "../api";
@@ -116,35 +117,39 @@ const currentModeReady = computed<{ ok: boolean; hint: string; target?: string }
     const picked =
       (remote.value.lanHost && lanEndpoints.value.find((e) => e.url.includes(`://${remote.value.lanHost}:`))) ||
       lanEndpoints.value[0];
-    if (!picked) return { ok: false, hint: "未检测到本机局域网 IP，请检查 Wi-Fi / 网络连接" };
+    if (!picked) return { ok: false, hint: "未检测到局域网 IP，请检查 Wi-Fi 连接" };
     return {
       ok: true,
-      hint: "同 Wi-Fi 下手机扫码直连本机，无需公网与证书",
+      hint: "同一 Wi-Fi 下扫码直连",
       target: picked.url.replace(/^ws:\/\//, "http://").replace(/\/api\/remote\/ws$/, ""),
     };
   }
   if (m === "cloudflared") {
     if (status.value?.tunnelStatus === "running" && status.value.tunnelUrl) {
-      return { ok: true, hint: "通过免费 Cloudflare 临时公网加密隧道连接（手机 5G 可用）", target: status.value.tunnelUrl };
+      return { ok: true, hint: "Cloudflare 临时公网隧道", target: status.value.tunnelUrl };
     }
-    return { ok: false, hint: "请先点击上方「启动临时隧道」，等待地址就绪后再生成二维码" };
+    return { ok: false, hint: "请先启动上方临时隧道，待地址就绪后生成二维码" };
   }
   if (m === "custom") {
     const raw = (remote.value.customUrl || "").trim();
-    if (raw) return { ok: true, hint: "使用你配置的固定 HTTPS / Tailscale 地址连接", target: raw };
+    if (raw) return { ok: true, hint: "自定义 HTTPS 地址", target: raw };
     if (detectedTailscaleHTTPS.value) {
-      return { ok: true, hint: "已检测到本机 Tailscale HTTPS 地址", target: detectedTailscaleHTTPS.value };
+      return { ok: true, hint: "本机 Tailscale HTTPS 地址", target: tailscaleHttpsUrl.value };
     }
-    return { ok: false, hint: "请填写你的 HTTPS / Tailscale Serve 域名并点击「应用」" };
+    return { ok: false, hint: "请填写 HTTPS 域名并点击「应用」" };
   }
   // relay
   const relay = (remote.value.relayUrl || "").trim();
-  if (!relay) return { ok: false, hint: "请填写你的自部署 Relay 地址并点击「应用」" };
+  if (!relay) return { ok: false, hint: "请填写自部署 Relay 地址并点击「连接 Relay」" };
   if (status.value?.relayStatus !== "connected") {
-    return { ok: false, hint: `Relay 尚未就绪（当前状态：${status.value?.relayStatus || "未连接"}）` };
+    return { ok: false, hint: `Relay 未连接（${status.value?.relayStatus || "未连接"}）` };
   }
-  return { ok: true, hint: "通过你的自部署零知识盲转 Relay 连接（手机 5G 可用）", target: relay };
+  return { ok: true, hint: "自部署 Relay 中转", target: relay };
 });
+
+const tailscaleHttpsUrl = computed(() =>
+  detectedTailscaleHTTPS.value.replace(/^wss:\/\//, "https://").replace(/\/api\/remote\/ws$/, ""),
+);
 
 const activePair = computed(() => status.value?.activePair ?? null);
 const pairRemainSec = computed(() => {
@@ -498,41 +503,36 @@ function formatTime(ms?: number): string {
   <div class="flex flex-col gap-3.5">
     <!-- Client side: Connected Remote Machines (works in both Desktop App and Web, even when viewing a remote host) -->
     <section class="rounded-[12px] border border-solid border-line bg-hover px-3.5 py-3 flex flex-col gap-2.5">
-      <div class="flex flex-col gap-1">
-        <div class="flex items-center justify-between gap-2">
-          <div class="flex items-center gap-2 min-w-0">
-            <DesktopOutlined class="text-[14px] text-ink flex-none" />
-            <span class="text-[13px] font-semibold text-ink truncate">
-              已连接的远程机器 ({{ remoteState.hosts.length }})
-            </span>
-          </div>
-          <div class="flex items-center gap-1.5 flex-none">
-            <Button
-              v-if="isViewingRemote && canSwitchLocal"
-              size="small"
-              :loading="switchingHostId === '__local__'"
-              @click="onSwitchMachine(null)"
-            >
-              <template #icon><LaptopOutlined /></template>
-              返回本机
-            </Button>
-            <Button
-              v-if="remoteState.hosts.length > 0"
-              size="small"
-              :loading="probingHosts"
-              @click="refreshSavedHostsProbe"
-            >
-              <template #icon><ReloadOutlined /></template>
-              检测在线
-            </Button>
-            <Button size="small" type="primary" @click="onAddMachine">
-              <template #icon><PlusOutlined /></template>
-              添加机器
-            </Button>
-          </div>
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <DesktopOutlined class="text-[14px] text-ink flex-none" />
+          <span class="text-[13px] font-semibold text-ink truncate">
+            已连接的远程机器 ({{ remoteState.hosts.length }})
+          </span>
         </div>
-        <div class="text-[11.5px] text-ink-3">
-          配对其他电脑或 Linux 服务器后，可在侧栏左下角随时切换运行。
+        <div class="flex items-center gap-1.5 flex-none">
+          <Button
+            v-if="isViewingRemote && canSwitchLocal"
+            size="small"
+            :loading="switchingHostId === '__local__'"
+            @click="onSwitchMachine(null)"
+          >
+            <template #icon><LaptopOutlined /></template>
+            返回本机
+          </Button>
+          <Button
+            v-if="remoteState.hosts.length > 0"
+            size="small"
+            :loading="probingHosts"
+            @click="refreshSavedHostsProbe"
+          >
+            <template #icon><ReloadOutlined /></template>
+            检测在线
+          </Button>
+          <Button size="small" type="primary" @click="onAddMachine">
+            <template #icon><PlusOutlined /></template>
+            添加机器
+          </Button>
         </div>
       </div>
 
@@ -540,9 +540,8 @@ function formatTime(ms?: number): string {
         v-if="remoteState.hosts.length === 0"
         class="rounded-[9px] border border-dashed border-line bg-modal px-3 py-2.5 text-[12px] text-ink-3 leading-relaxed"
       >
-        暂无已配对机器。点击右上角「添加机器」粘贴目标电脑的配对链接，或在无桌面 Linux 服务器运行
-        <code class="font-mono text-ink-2">vane serve -pair</code>
-        获取配对链接与一次性配对码。
+        暂无已配对机器。点击「添加机器」粘贴配对链接；Linux 服务器可运行
+        <code class="font-mono text-ink-2">vane serve -pair</code> 获取。
       </div>
 
       <div v-else class="flex flex-col gap-1.5">
@@ -608,9 +607,9 @@ function formatTime(ms?: number): string {
 
     <div
       v-if="isViewingRemote"
-      class="rounded-[10px] border border-solid border-line bg-hover px-3.5 py-3 text-[12.5px] text-ink-2"
+      class="rounded-[10px] border border-solid border-line bg-hover px-3.5 py-2.5 text-[12px] text-ink-2"
     >
-      当前正在远程控制「{{ currentRemoteHost?.deviceName }}」。被控端的远程开关、配对审批、连接方式与设备吊销仅允许在该机器本地管理。
+      正在远程控制「{{ currentRemoteHost?.deviceName }}」，以下被控端设置需在该机器本地修改。
     </div>
 
     <!-- Master Switch -->
@@ -619,13 +618,16 @@ function formatTime(ms?: number): string {
         <div class="min-w-0">
           <div class="flex items-center gap-2">
             <SafetyCertificateOutlined class="text-[14px] text-ink" />
-            <span class="text-[13px] font-semibold text-ink">允许远程控制（E2EE）</span>
+            <span class="text-[13px] font-semibold text-ink">允许远程控制</span>
+            <Tooltip title="端到端加密（E2EE），中继服务器无法读取通信内容">
+              <QuestionCircleOutlined class="text-ink-3 text-[11.5px] cursor-help" />
+            </Tooltip>
             <Tag v-if="status?.running" color="green" class="!m-0">运行中</Tag>
             <Tag v-else-if="remote.enabled && status?.error" color="red" class="!m-0">异常</Tag>
             <Tag v-else class="!m-0">已关闭</Tag>
           </div>
           <div class="text-[11.5px] text-ink-3 mt-0.5">
-            零服务器端到端加密。已批准的设备等价于完全控制本机，请仅配对本人信任的设备。
+            已配对设备可完全控制本机，请仅配对信任的设备。
           </div>
         </div>
         <Switch
@@ -682,7 +684,7 @@ function formatTime(ms?: number): string {
             <SafetyCertificateOutlined class="text-warn text-[14px]" />
             <span>待确认的配对请求 ({{ status.pendingPairs.length }})</span>
           </div>
-          <span class="text-[11px] text-ink-3">请与对方设备显示的指纹核对一致后再批准</span>
+          <span class="text-[11px] text-ink-3">请核对对方设备指纹后批准</span>
         </div>
         <div
           v-for="p in status.pendingPairs"
@@ -744,7 +746,7 @@ function formatTime(ms?: number): string {
       <!-- Step 1: Choose Connection Mode -->
       <section class="rounded-[12px] border border-solid border-line bg-hover p-3.5 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="text-[13px] font-semibold text-ink">1. 选择连接方式</div>
+          <div class="text-[13px] font-semibold text-ink">连接方式</div>
           <div class="overflow-x-auto max-w-full">
             <Segmented
               :value="remote.mode || 'lan'"
@@ -769,9 +771,6 @@ function formatTime(ms?: number): string {
               @change="(v) => applyRemoteNow({ lanHost: String(v ?? '') }, true)"
             />
             <span v-else class="text-[12px] text-err">未检测到局域网 IP</span>
-          </div>
-          <div class="text-[11.5px] text-ink-3">
-            手机连同一 Wi-Fi 即可扫码直连本机，零公网依赖、零证书警告，数据同样端到端加密。
           </div>
         </div>
 
@@ -816,7 +815,7 @@ function formatTime(ms?: number): string {
           </div>
           <div v-if="status?.tunnelError" class="text-[11.5px] text-err">{{ status.tunnelError }}</div>
           <div v-else class="text-[11.5px] text-ink-3">
-            无需注册账号，生成免费临时公网 HTTPS 地址（需本机安装 <code class="font-mono">cloudflared</code>）。
+            免费临时公网 HTTPS 地址（需安装 <code class="font-mono">cloudflared</code>）。
           </div>
         </div>
 
@@ -827,24 +826,29 @@ function formatTime(ms?: number): string {
               v-model:value="remote.customUrl"
               size="small"
               class="flex-1"
-              placeholder="例如 https://my-mac.tail1234.ts.net 或 https://mac.example.com"
+              placeholder="https://my-mac.tail1234.ts.net 或你的域名"
             />
             <Button size="small" type="primary" :loading="busyToggle" @click="applyRemoteNow()">应用</Button>
           </div>
-          <div v-if="detectedTailscaleHTTPS" class="flex items-center gap-2 text-[11.5px] text-ink-2">
-            <span>检测到本机 Tailscale HTTPS：</span>
-            <button
-              type="button"
-              class="border-0 bg-transparent p-0 text-ink underline cursor-pointer font-mono text-[11.5px]"
-              @click="applyRemoteNow({ customUrl: detectedTailscaleHTTPS.replace(/^wss:\/\//, 'https://').replace(/\/api\/remote\/ws$/, '') })"
-            >
-              一键填入
-            </button>
+          <div v-if="detectedTailscaleHTTPS" class="flex items-center justify-between gap-2 text-[11.5px]">
+            <span class="text-ink-3 flex-none">检测到 Tailscale 地址</span>
+            <div class="flex items-center gap-2 min-w-0">
+              <code class="font-mono text-ink-2 truncate" :title="tailscaleHttpsUrl">{{ tailscaleHttpsUrl }}</code>
+              <Button
+                size="small"
+                type="link"
+                class="!p-0 !h-auto flex-none"
+                @click="applyRemoteNow({ customUrl: tailscaleHttpsUrl })"
+              >
+                填入
+              </Button>
+            </div>
           </div>
-          <div v-else class="text-[11.5px] text-ink-3">
-            填入你自己的固定公网 HTTPS 地址（Tailscale Serve、Cloudflare Named Tunnel、frp 或 Caddy 反代）。
-            配对链接与审批直达链接默认跟着这个域名走（反代需同时转发本机内置的 Web 页面）；若要指向别的域名，在「2.
-            扫码配对设备」里单独填写。
+          <div v-else class="flex items-center gap-1.5 text-[11.5px] text-ink-3">
+            <span>固定 HTTPS 地址（Tailscale Serve / frp / Caddy 等）</span>
+            <Tooltip title="配对链接默认跟随此域名，反代需同时转发本机内置 Web 页面；如需指向其他域名，可在下方单独设置">
+              <QuestionCircleOutlined class="text-ink-3 text-[11px] cursor-help" />
+            </Tooltip>
           </div>
         </div>
 
@@ -883,7 +887,7 @@ function formatTime(ms?: number): string {
       <section class="rounded-[12px] border border-solid border-line bg-hover p-3.5 flex flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <div class="text-[13px] font-semibold text-ink">2. 扫码配对设备</div>
+            <div class="text-[13px] font-semibold text-ink">扫码配对</div>
             <div class="text-[11.5px] text-ink-3 truncate mt-0.5">
               <span v-if="currentModeReady.ok && currentModeReady.target">
                 当前入口：<code class="font-mono text-ink-2">{{ currentModeReady.target }}</code>
@@ -901,29 +905,30 @@ function formatTime(ms?: number): string {
               @click="startPair"
             >
               <template #icon><QrcodeOutlined /></template>
-              {{ activePair ? "刷新二维码" : "生成配对二维码" }}
+              {{ activePair ? "刷新二维码" : "生成二维码" }}
             </Button>
           </div>
         </div>
 
         <div class="flex flex-col gap-1 pt-2.5 border-0 border-t border-solid border-line">
           <div class="flex items-center gap-2">
-            <span class="text-[11.5px] text-ink-3 flex-none">配对链接域名</span>
+            <span class="text-[11.5px] text-ink-3 flex-none">配对页面域名</span>
             <Input
               v-model:value="remote.webAppUrl"
               size="small"
               class="flex-1 min-w-0"
-              placeholder="留空优先跟随「自定义 / Tailscale」地址，否则默认 https://antdv-next.github.io/vane/app"
+              placeholder="留空使用上方自定义地址或官方默认页面"
             />
             <Button size="small" :loading="busyToggle" @click="applyRemoteNow()">应用</Button>
           </div>
-          <div class="text-[11px] text-ink-3">
-            填你自己的域名（缺协议按 https:// 处理），手机扫码打开与审批通知直达的都是它。
+          <div class="text-[11px] text-ink-3 flex items-center gap-1.5 flex-wrap">
+            <span>手机扫码与审批通知打开的页面</span>
+            <Tooltip title="缺协议自动补 https://；留空优先使用上方自定义 HTTPS 地址，否则使用官方默认页面 https://antdv-next.github.io/vane/app">
+              <QuestionCircleOutlined class="text-ink-3 text-[11px] cursor-help" />
+            </Tooltip>
             <template v-if="pairLinkOrigin">
-              当前链接：<code class="font-mono text-ink-2">{{ pairLinkOrigin }}</code>
-            </template>
-            <template v-else-if="!remote.webAppUrl?.trim()">
-              默认官方地址：<code class="font-mono text-ink-2">https://antdv-next.github.io/vane/app</code>
+              <span class="opacity-40">·</span>
+              <span>当前 <code class="font-mono text-ink-2">{{ pairLinkOrigin }}</code></span>
             </template>
           </div>
         </div>
@@ -943,11 +948,10 @@ function formatTime(ms?: number): string {
               <Tag class="!m-0">{{ Math.floor(pairRemainSec / 60) }}:{{ String(pairRemainSec % 60).padStart(2, "0") }}</Tag>
             </div>
             <div class="text-[11.5px] text-ink-3">
-              手机扫码打开页面点击「配对并连接」，再回到本机点击「批准」即可。
+              手机扫码点击「配对并连接」，再回此页面「批准」。
             </div>
-            <div v-if="pairBaseIgnored" class="text-[11px] text-warn">
-              这条链接只有明文 ws:// 通道，浏览器不允许 https 页面连接它，所以域名仍落在 {{ pairLinkOrigin }}。切换到「自定义
-              / Tailscale」并填好 HTTPS 地址后重新生成即可。
+            <div v-if="pairBaseIgnored" class="text-[11px] text-warn leading-[1.5]">
+              明文 ws:// 无法被 HTTPS 页面访问，链接域名已回退至 {{ pairLinkOrigin }}；配置 HTTPS 地址后重新生成即可。
             </div>
             <div class="flex flex-wrap gap-2">
               <Button size="small" @click="copyText(activePair.shareUrl || activePair.payload, '已复制配对链接')">
@@ -999,7 +1003,7 @@ function formatTime(ms?: number): string {
           <span class="flex items-center gap-1.5">
             <DownOutlined v-if="advancedOpen" class="text-[10px]" />
             <RightOutlined v-else class="text-[10px]" />
-            高级设置与审批通知（设备名、端口、Webhook）
+            高级设置与消息推送
           </span>
           <Tag v-if="(remote.webhooks?.length ?? 0) > 0" class="!m-0">{{ remote.webhooks?.length }} 个通知</Tag>
         </button>
@@ -1018,7 +1022,7 @@ function formatTime(ms?: number): string {
 
           <div class="flex flex-col gap-2 pt-1 border-0 border-t border-solid border-line">
             <div class="flex items-center justify-between gap-2">
-              <div class="text-[12px] font-semibold text-ink">手机审批通知 Webhook（Bark / 飞书 / Telegram / ntfy）</div>
+              <div class="text-[12px] font-semibold text-ink">Webhook 通知</div>
               <Button size="small" @click="addWebhook">
                 <template #icon><PlusOutlined /></template>
                 添加
@@ -1065,7 +1069,10 @@ function formatTime(ms?: number): string {
                 </label>
                 <label class="flex items-center gap-1.5 cursor-pointer">
                   <Switch v-model:checked="wh.includeDetails" size="small" />
-                  <span>包含详情（默认脱敏）</span>
+                  <span>包含详情</span>
+                  <Tooltip title="默认推送脱敏摘要，开启后附带完整详情">
+                    <QuestionCircleOutlined class="text-ink-3 text-[11px] cursor-help" @click.prevent />
+                  </Tooltip>
                 </label>
               </div>
             </div>

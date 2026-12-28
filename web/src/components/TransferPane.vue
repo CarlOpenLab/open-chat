@@ -1078,12 +1078,8 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div class="text-[11.5px] text-ink-3 leading-[1.45] min-w-0 flex-1 truncate">
-        <template v-if="direction === 'import'">
-          从左侧选择本机 Agent 或 .xchat 迁移包，在右侧勾选要导入的会话
-        </template>
-        <template v-else>
-          在左侧选择导出目标与筛选来源，在右侧勾选要导出的 Vane 会话
-        </template>
+        <template v-if="direction === 'import'">左侧选来源，右侧勾选要导入的会话</template>
+        <template v-else>左侧选目标，右侧勾选要导出的会话</template>
       </div>
       <button
         type="button"
@@ -1301,7 +1297,7 @@ onBeforeUnmount(() => {
               </div>
               <div class="mt-3 text-[14px] fw-600 text-ink">导入 .xchat 会话迁移包</div>
               <div class="mt-1 text-[12px] text-ink-3 leading-[1.6] max-w-[400px] mx-auto">
-                选择或拖入一个 <span class="font-mono">.xchat</span> 文件，读取包内摘要后勾选需要导入的会话。
+                选择或拖入 <span class="font-mono">.xchat</span> 文件
               </div>
               <div class="mt-4 flex items-center justify-center gap-2">
                 <Button
@@ -1339,7 +1335,7 @@ onBeforeUnmount(() => {
             <div class="rounded-[11px] border border-solid border-line bg-hover/50 px-3.5 py-2.5 flex items-start gap-2.5">
               <InfoCircleOutlined class="text-ink-3 mt-[2px] flex-none text-[13px]" />
               <div class="text-[11.5px] text-ink-3 leading-[1.6]">
-                迁移包用于跨设备备份和还原；如需直接读取本机 Claude Code、Codex、Pi、Oh My Pi、CodeBuddy、Qoder、OpenCode、Gemini CLI 等原生聊天记录，直接在左侧点击对应 Agent 即可。
+                迁移包用于跨设备备份；导入本机其他 Agent 的原生记录，直接点击左侧对应 Agent 即可。
               </div>
             </div>
           </div>
@@ -1361,13 +1357,13 @@ onBeforeUnmount(() => {
                 <div class="min-w-0">
                   <div class="text-[13.5px] fw-600 text-ink">导入选项</div>
                   <div class="text-[11.5px] text-ink-3 mt-[2px]">
-                    将把 <span class="text-ink fw-560">{{ selectedImportItems.length }} 条</span>{{ importMode === "agent" ? "本机 Agent 会话" : "迁移包会话" }}写入 Vane，不会修改原 Agent 本地文件。
+                    将导入 <span class="text-ink fw-560">{{ selectedImportItems.length }} 条</span>会话到 Vane，不修改原 Agent 文件。
                   </div>
                 </div>
               </div>
 
               <section class="flex flex-col gap-2">
-                <div class="text-[12px] fw-560 text-ink">导入后怎么用</div>
+                <div class="text-[12px] fw-560 text-ink">导入方式</div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -1389,7 +1385,7 @@ onBeforeUnmount(() => {
                       <span class="ml-auto text-[10px] px-1.5 leading-[17px] rounded-[5px] bg-ok-soft text-ok">推荐</span>
                     </div>
                     <div class="mt-1.5 text-[11.5px] text-ink-3 leading-[1.55]">
-                      导入后可接着聊，首次发送会携带最近最多 20 轮上下文摘要。
+                      导入后可接着聊，首条消息附带最近 20 轮摘要。
                     </div>
                   </button>
                   <button
@@ -1411,7 +1407,7 @@ onBeforeUnmount(() => {
                       <span class="text-[12.5px] fw-580 text-ink">仅保存历史</span>
                     </div>
                     <div class="mt-1.5 text-[11.5px] text-ink-3 leading-[1.55]">
-                      仅用于归档查阅，后续再发消息会开启不带前文的空白会话。
+                      仅用于归档查阅，再发消息将开启全新对话。
                     </div>
                   </button>
                 </div>
@@ -1419,8 +1415,8 @@ onBeforeUnmount(() => {
 
               <section v-if="importMode === 'agent' && availableTargetAgents.length" class="flex flex-col gap-2">
                 <div class="flex items-center justify-between gap-2">
-                  <div class="text-[12px] fw-560 text-ink">导入后使用的 Agent</div>
-                  <div class="text-[11px] text-ink-3">默认沿用原 Agent，也可改用其他已安装 Agent</div>
+                  <div class="text-[12px] fw-560 text-ink">使用的 Agent</div>
+                  <div class="text-[11px] text-ink-3">默认沿用原 Agent</div>
                 </div>
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <button
@@ -1485,8 +1481,8 @@ onBeforeUnmount(() => {
 
               <section v-if="existingCwdGroups.length" class="flex flex-col gap-2">
                 <div class="flex items-center justify-between gap-2">
-                  <div class="text-[12px] fw-560 text-ink">本机已存在的工作目录</div>
-                  <div class="text-[11px] text-ink-3">默认沿用原目录，也可改映射</div>
+                  <div class="text-[12px] fw-560 text-ink">本机已有工作目录</div>
+                  <div class="text-[11px] text-ink-3">默认沿用原目录</div>
                 </div>
                 <div
                   v-for="group in existingCwdGroups"
@@ -2039,7 +2035,7 @@ onBeforeUnmount(() => {
           <div class="flex items-center justify-between gap-2 mb-1.5">
             <span class="inline-flex items-center gap-1.5 text-[11px] fw-560 text-ink-2">
               <CodeOutlined class="text-[12px] text-ink-3" />
-              终端继续此会话（Resume 命令）
+              终端继续会话命令
             </span>
             <button
               v-if="preview.sourcePath && canRevealLocal"
