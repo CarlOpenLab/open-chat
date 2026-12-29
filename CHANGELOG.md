@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.9
+
+### English
+
+- **Context usage ring restoration & Qoder fallback**: restored the circular context-usage indicator at the bottom-right of the chat composer across both historical replays and live turns by hydrating persisted `turn_end.usage` in the transcript reducer and Go host (clearing stale usage on session reset), adding a local session-log fallback (`context_usage_ratio` / `contextWindow`) in the sidecar and host for Qoder sessions that do not emit ACP `usage_update` notifications, and pinning the indicator on the right so narrow panes shrink path/branch chips instead of clipping it.
+- **Sidebar spinning tool activity ring**: replaced the running conversation status badge with a spinning tool activity ring around the active tool icon for clearer live feedback.
+- **Refined Space default Lead prompt**: improved the default Collaboration Space Lead persona to clearly separate internal task-dispatch instructions from user-facing group chat responses.
+
+### 简体中文
+
+- **恢复上下文容量圆环显示与 Qoder 兜底**：在 `transcript.ts` 与 Go 宿主打开/重连会话时从落盘的 `turn_end.usage` 自动还原上下文用量（会话无法恢复重置时自动清空），为不推送 ACP `usage_update` 的 Qoder 补充了基于本地会话日志（`context_usage_ratio` / `contextWindow`）的实时与历史兜底读取；同时将 Sender 底部圆环固定靠右并允许左侧目录/分支优先省略收缩，避免窄屏或分栏裁切。
+- **侧边栏运行中旋转工具环**：将侧边栏运行中徽标替换为围绕当前工具图标的旋转活动环，实时状态更直观。
+- **优化协作空间默认超管设定**：细化协作空间默认超管的职责提示，区分对内调度指令与面向群聊的对外表达。
+
 ## 0.1.8
 
 ### English
