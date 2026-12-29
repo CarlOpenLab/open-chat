@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.8
+
+### English
+
+- **Bloub 3D Bot avatars & smooth welcome playground**: migrated the Bot avatar engine from `@aora-bot/engine` to `@meowsora/bloub-core` and `@meowsora/bloub-vue` 3.0.0 with `bloub:shape=...` avatar specs (deterministically mapping legacy `aora:` / `dicebear:` seeds), reworked `BotAvatar` rendering, picker controls, and interactive materials/gestures, and added bounded concurrent poster rendering with sprite preloading in `BotPlayground` so mascots drop with real avatars instead of flat circle placeholders.
+- **Inline local image preview in chat & smoother workspace animations**: rendered local images referenced by agents directly inside Markdown messages across desktop, Web, and remote sessions (with lightbox preview, path safety checks, and remote transfer), and reduced redundant chat reflow when opening or closing the right Workspace panel.
+- **Collaboration Space `BOARD.md` task board redesign**: replaced stacked cards with a cleaner single-sheet responsive layout (dual-column on wide viewports, compact/narrow single-column on split panes), unified status terminology across UI and backend (`评审中` / `未解决问题` / `审批`), and reworked the approval and issue verification workflow with explicit remark inputs (Enter no longer submits accidentally), in-place resolved items with reopen support, expandable full details, and accurate sync prompts.
+- **Sidebar circular status badges & space session actions**: redesigned normal conversation status pills into fixed-slot circular tool-aware icons (`terminal`, `file-pen-line`, `search`, spinning symmetric `loader`, `shield-alert`, `circle-alert`, `check`) that swap to `…` on hover without shifting titles; space session rows now stack active member avatars (up to 3 + `+N`, with pending/error/unseen indicators) and provide a hover/right-click menu for renaming, archiving/restoring, and deleting sessions.
+
+### 简体中文
+
+- **Bloub 3D Bot 头像引擎与欢迎页掉落预加载**：将 Bot 头像库从 `@aora-bot/engine` 迁移至 `@meowsora/bloub-core` 与 `@meowsora/bloub-vue` 3.0.0，采用 `bloub:shape=...` 头像规格（旧 `aora:` / `dicebear:` 按种子稳定映射），重写 `BotAvatar` 渲染、头像选择器与材质/手势交互；欢迎页 `BotPlayground` 改为有界并发生成 poster 并预加载解码后再掉落，避免先出现圆形兜底占位再中途换图。
+- **消息内本地图片预览与工作区开合动画优化**：支持在桌面端、Web 与远程会话的 Markdown 消息中直接内联预览 Agent 引用的本地截图（含安全路径校验与远程读取），并优化右侧工作区展开/收起时的动画表现，减少聊天区重复排版。
+- **协作空间 `BOARD.md` 任务板布局与审批交互重做**：改为单面板自适应扁平排版（宽屏双列、分栏/窄栏单列），统一前后端状态文案口径（任务「评审中」、顶部「未解决问题」、统一「审批」）；重构审批与问题复核交互，提供显性批复意见入口（输入框按 Enter 不再误提交）、已处理项原地保留并支持重新审批与详情展开，修复底部同步提示误触发。
+- **侧边栏圆形状态徽标与空间会话操作菜单**：普通会话状态胶囊改为固定宽度的工具感知圆形徽标（执行命令、编辑、搜索、对称旋转连接中、待确认、出错、后台完成未读），hover 切换为 `…` 菜单且标题不位移；空间会话行右侧展示进行中成员头像叠放（最多 3 个 + `+N`，保留待确认/出错/新回复状态提示），并新增省略号与右键菜单支持重命名、归档/恢复与删除会话。
+
 ## 0.1.7
 
 ### English
