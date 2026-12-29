@@ -171,6 +171,8 @@ type live struct {
 	// still opening the session, so connect can keep the newer options instead
 	// of overwriting them with the snapshot returned by open().
 	configRev uint64
+	// Incremented whenever agentEvents applies a live usage event.
+	usageRev uint64
 }
 
 func sortedPendingEvents(m map[string]Event) []Event {
@@ -1268,7 +1270,18 @@ func (h *Host) connect(ctx context.Context, id string) (LiveState, error) {
 	}
 	h.lives[id] = l
 	configRev := l.configRev
+	usageRev := l.usageRev
 	h.liveMu.Unlock()
+
+	if events, _ := h.store.transcriptSnapshot(id); len(events) > 0 || m.AcpSessionID != "" {
+		if seedUsage := h.historicalUsage(m, events); seedUsage != nil {
+			h.liveMu.Lock()
+			if h.lives[id] == l && l.usageRev == usageRev && l.state.Usage == nil {
+				l.state.Usage = seedUsage
+			}
+			h.liveMu.Unlock()
+		}
+	}
 	h.pushLive(id)
 
 	st, acpSessionID, err := h.open(ctx, m)
@@ -1287,7 +1300,7 @@ func (h *Host) connect(ctx context.Context, id string) (LiveState, error) {
 		if len(st.Commands) == 0 && len(l.state.Commands) > 0 {
 			st.Commands = l.state.Commands
 		}
-		if st.Usage == nil && l.state.Usage != nil {
+		if st.Usage == nil && l.state.Usage != nil && (l.usageRev != usageRev || st.Resumed) {
 			st.Usage = l.state.Usage
 		}
 		l.state = st
@@ -1328,6 +1341,7 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		Capabilities  Capabilities  `json:"capabilities"`
 		Modes         *Modes        `json:"modes"`
 		ConfigOptions []any         `json:"configOptions"`
+		Usage         Event         `json:"usage,omitempty"`
 	}
 	sessionCwd, usedFallback, err := h.resolveConnectCwdDetail(m)
 	if err != nil {
@@ -1452,8 +1466,19 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 		Modes:         res.Modes,
 		ConfigOptions: res.ConfigOptions,
 		Commands:      []Command{},
+		Usage:         res.Usage,
 		Resumed:       res.Resumed,
 	}, res.AcpSessionID, nil
+}
+
+func (h *Host) historicalUsage(m Meta, events []Event) Event {
+	if u := historicalUsageFromEvents(events); u != nil {
+		return u
+	}
+	if m.AcpSessionID != "" && trajectoryAgentKind(m.AgentID) == "qoder" {
+		return readQoderContextUsage(m.Cwd, m.AcpSessionID)
+	}
+	return nil
 }
 
 // shouldEmitResetNotice returns true only if the conversation had at least one
@@ -2152,6 +2177,7 @@ func (h *Host) agentEvents(id string, events []Event) {
 				if u, ok := e["usage"].(map[string]any); ok {
 					l.state.Usage = u
 					l.turnUsage = u
+					l.usageRev++
 					liveChanged = true
 				}
 			case "permission_request":

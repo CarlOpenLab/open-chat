@@ -866,8 +866,12 @@ export interface ConfigOption {
 export interface Usage {
   costUsd?: number;
   contextWindow?: { used: number; total: number };
+  /** Direct context usage fraction in [0, 1] when an agent reports ratio without total tokens (e.g. Qoder). */
+  contextRatio?: number;
   inputTokens?: number;
   outputTokens?: number;
+  totalTokens?: number;
+  credits?: number;
 }
 
 export interface LiveState {

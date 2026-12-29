@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -343,6 +344,9 @@ func (a *API) Open(id string) (Conversation, error) {
 	st := a.h.liveState(id)
 	m.Status = st.Status
 	events, revision := a.h.store.transcriptSnapshot(id)
+	if st.Usage == nil {
+		st.Usage = a.h.historicalUsage(m, events)
+	}
 	return Conversation{Meta: m, Events: events, Live: st, Epoch: a.h.store.epoch, Revision: revision}, nil
 }
 
@@ -1907,23 +1911,215 @@ func claudeFamilyProjectsRoots(kind string) []string {
 }
 
 func findPlainProjectTrajectory(roots []string, sessionID string) ([]byte, bool) {
+	path, ok := findPlainProjectTrajectoryPath(roots, "", sessionID)
+	if !ok {
+		return nil, false
+	}
+	data, ok := readTailBounded(path, maxTrajectoryBytes)
+	if !ok || len(data) == 0 {
+		return nil, false
+	}
+	return data, true
+}
+
+func findPlainProjectTrajectoryPath(roots []string, cwd, sessionID string) (string, bool) {
 	name := sessionID + ".jsonl"
+	encodedCwd := ""
+	if strings.TrimSpace(cwd) != "" {
+		encodedCwd = encodeClaudeProjectDir(cwd)
+	}
 	for _, root := range roots {
+		if encodedCwd != "" {
+			direct := filepath.Join(root, encodedCwd, name)
+			if info, err := os.Stat(direct); err == nil && !info.IsDir() {
+				return direct, true
+			}
+		}
 		candidates := []string{filepath.Join(root, name)}
 		if entries, err := os.ReadDir(root); err == nil {
 			for _, entry := range entries {
 				if entry.IsDir() {
+					if encodedCwd != "" && entry.Name() == encodedCwd {
+						continue
+					}
 					candidates = append(candidates, filepath.Join(root, entry.Name(), name))
 				}
 			}
 		}
 		for _, path := range candidates {
-			if data, ok := readTailBounded(path, maxTrajectoryBytes); ok && len(data) > 0 {
-				return data, true
+			if info, err := os.Stat(path); err == nil && !info.IsDir() {
+				return path, true
 			}
 		}
 	}
-	return nil, false
+	return "", false
+}
+
+func readHeadBounded(path string, maxBytes int64) ([]byte, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes))
+	if err != nil {
+		return nil, false
+	}
+	return data, true
+}
+
+func usageNumberFromMap(m map[string]any, keys ...string) (float64, bool) {
+	if len(m) == 0 {
+		return 0, false
+	}
+	for _, k := range keys {
+		switch v := m[k].(type) {
+		case float64:
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+				return v, true
+			}
+		case int:
+			return float64(v), true
+		case int64:
+			return float64(v), true
+		case json.Number:
+			if n, err := v.Float64(); err == nil && !math.IsNaN(n) && !math.IsInf(n, 0) {
+				return n, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func hasContextUsageEvent(u map[string]any) bool {
+	if len(u) == 0 {
+		return false
+	}
+	if cw, ok := u["contextWindow"].(map[string]any); ok {
+		if used, okU := usageNumberFromMap(cw, "used"); okU && used >= 0 {
+			if total, okT := usageNumberFromMap(cw, "total", "size"); okT && total > 0 {
+				return true
+			}
+		}
+	}
+	if used, okU := usageNumberFromMap(u, "used"); okU && used >= 0 {
+		if total, okT := usageNumberFromMap(u, "size"); okT && total > 0 {
+			return true
+		}
+	}
+	if ratio, ok := usageNumberFromMap(u, "contextRatio", "context_usage_ratio"); ok && ratio >= 0 {
+		return true
+	}
+	return false
+}
+
+// historicalUsageFromEvents returns the last persisted usage snapshot with
+// context-window information, stopping if a session-reset notice is encountered.
+func historicalUsageFromEvents(events []Event) Event {
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		t, _ := e["type"].(string)
+		switch t {
+		case "notice":
+			if text, _ := e["text"].(string); strings.Contains(text, "无法恢复之前的上下文") {
+				return nil
+			}
+		case "usage", "turn_end":
+			if u, ok := e["usage"].(map[string]any); ok && hasContextUsageEvent(u) {
+				out := make(Event, len(u))
+				maps.Copy(out, u)
+				return out
+			}
+		}
+	}
+	return nil
+}
+
+// readQoderContextUsage recovers context usage from Qoder's local session JSONL
+// when ACP usage_update was never emitted (e.g. historical Qoder sessions).
+func readQoderContextUsage(cwd, sessionID string) Event {
+	if !isSafeTrajectorySessionID(sessionID) {
+		return nil
+	}
+	path, ok := findPlainProjectTrajectoryPath(claudeFamilyProjectsRoots("qoder"), cwd, sessionID)
+	if !ok {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return nil
+	}
+	const tailLimit int64 = 256 * 1024
+	tail, ok := readTailBounded(path, tailLimit)
+	if !ok || len(tail) == 0 {
+		return nil
+	}
+
+	var ratio float64
+	hasRatio := false
+	var contextWindow float64
+	hasCW := false
+
+	scan := func(data []byte, reverse bool) {
+		lines := bytes.Split(data, []byte{'\n'})
+		start, end, step := 0, len(lines), 1
+		if reverse {
+			start, end, step = len(lines)-1, -1, -1
+		}
+		for i := start; i != end; i += step {
+			line := bytes.TrimSpace(lines[i])
+			if len(line) == 0 || line[0] != '{' {
+				continue
+			}
+			var row map[string]any
+			if err := json.Unmarshal(line, &row); err != nil {
+				continue
+			}
+			rt, _ := row["type"].(string)
+			if !hasCW && rt == "runtime-config" {
+				if cw, ok := usageNumberFromMap(row, "contextWindow"); ok && cw > 0 {
+					contextWindow = cw
+					hasCW = true
+				}
+			}
+			if !hasRatio && rt == "assistant" {
+				if msg, ok := row["message"].(map[string]any); ok {
+					if u, ok := msg["usage"].(map[string]any); ok {
+						if r, ok := usageNumberFromMap(u, "context_usage_ratio"); ok && r >= 0 {
+							ratio = r
+							hasRatio = true
+						}
+					}
+				}
+			}
+			if hasRatio && hasCW {
+				return
+			}
+		}
+	}
+
+	scan(tail, true)
+	if !hasRatio {
+		return nil
+	}
+	if !hasCW && info.Size() > tailLimit {
+		if head, ok := readHeadBounded(path, 32*1024); ok && len(head) > 0 {
+			scan(head, false)
+		}
+	}
+
+	out := Event{"contextRatio": ratio}
+	if hasCW {
+		out["contextWindow"] = map[string]any{
+			"used":  int(math.Round(ratio * contextWindow)),
+			"total": int(math.Round(contextWindow)),
+		}
+	}
+	return out
 }
 
 func findPiTrajectory(root, sessionID string) ([]byte, bool) {

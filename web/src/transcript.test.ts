@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { answerText, apply, emptyTranscript, splitSkillPrefix, userText } from "./transcript";
+import {
+  answerText,
+  apply,
+  emptyTranscript,
+  hasContextUsage,
+  normalizeUsage,
+  splitSkillPrefix,
+  userText,
+} from "./transcript";
 
 describe("single-chat transcript reducer", () => {
   it("coalesces streaming thought/message deltas and folds tool updates identically to compacted replays", () => {
@@ -89,5 +97,40 @@ describe("single-chat transcript reducer", () => {
     expect(tr.turns).toHaveLength(1);
     const perm = tr.turns[0].segments.find((s) => s.kind === "permission");
     expect(perm?.resolved).toEqual({ optionId: null });
+  });
+
+  it("restores lastUsage from persisted turn_end.usage, updates on live usage, and clears on session reset", () => {
+    const tr = emptyTranscript();
+    apply(tr, [
+      { type: "user_message", id: "u1", blocks: [{ type: "text", text: "hi" }], t: 1000 },
+      {
+        type: "turn_end",
+        stopReason: "end_turn",
+        usage: { contextWindow: { used: 60115, total: 300000 }, costUsd: 0.12 },
+        t: 1100,
+      },
+    ]);
+    expect(tr.lastUsage).toEqual({ contextWindow: { used: 60115, total: 300000 }, costUsd: 0.12 });
+    expect(hasContextUsage(tr.lastUsage)).toBe(true);
+
+    apply(tr, [{ type: "usage", usage: { contextRatio: 0.31975 }, t: 1200 }]);
+    expect(tr.lastUsage).toEqual({ contextRatio: 0.31975 });
+    expect(hasContextUsage(tr.lastUsage)).toBe(true);
+
+    apply(tr, [
+      { type: "notice", level: "info", text: "Qoder 无法恢复之前的上下文，接下来是一个新的会话", t: 1300 },
+    ]);
+    expect(tr.lastUsage).toBeUndefined();
+    expect(hasContextUsage(tr.lastUsage)).toBe(false);
+  });
+
+  it("normalizes legacy/flat usage shapes", () => {
+    expect(normalizeUsage({ used: 1200, size: 128000 })).toEqual({
+      contextWindow: { used: 1200, total: 128000 },
+    });
+    expect(normalizeUsage({ context_usage_ratio: 0.42 })).toEqual({
+      contextRatio: 0.42,
+    });
+    expect(hasContextUsage(normalizeUsage({ inputTokens: 100, outputTokens: 20 }))).toBe(false);
   });
 });

@@ -50,7 +50,7 @@
 /* Project picker under the sender: same quiet chip as the permission / branch chips */
 .xc-cwd-select.ant-select {
   min-width: 0;
-  max-width: 230px;
+  max-width: 100%;
   height: 24px !important;
   padding: 0 8px !important;
   border: 1px solid transparent !important;

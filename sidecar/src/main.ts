@@ -470,6 +470,14 @@ interface Live {
   startupBannerSeen?: string;
   /** Non-destructive turn/tool-boundary steer instructions queued while turnActive. */
   pendingSteers: PendingSteer[];
+  /** True once a native ACP usage event with context window/ratio arrived in this turn. */
+  turnUsageSeen: boolean;
+  /** Cached path to Qoder's session JSONL file for context-usage fallback. */
+  qoderLogPath?: string;
+  /** Last contextRatio emitted via Qoder JSONL fallback, to suppress duplicate pushes. */
+  lastQoderRatio?: number;
+  /** Wall clock of the last mid-turn Qoder JSONL poll (throttled). */
+  lastQoderUsageCheckAt?: number;
 }
 
 function extractBlocksText(blocks: ContentBlock[]): string {
@@ -668,6 +676,192 @@ export function lastPiTurnError(
     return text.length > 600 ? `${text.slice(0, 600)}…` : text;
   }
   return null;
+}
+
+/** First `maxBytes` of a file, used to inspect early session headers without loading the whole file. */
+function readHead(path: string, maxBytes = 32 * 1024): string {
+  const fd = openSync(path, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const len = Math.min(size, maxBytes);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, 0);
+    return buf.toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function isQoderAgent(agentId: string): boolean {
+  return agentId.toLowerCase().includes("qoder");
+}
+
+function qoderProjectsRoot(env: NodeJS.ProcessEnv): string {
+  const custom = env.QODER_CONFIG_DIR?.trim();
+  const base = custom ? expandTilde(custom) : join(homedir(), ".qoder");
+  return join(base, "projects");
+}
+
+function encodeClaudeProjectDir(cwd: string): string {
+  return cwd.replace(/[^a-zA-Z0-9-]/g, "-");
+}
+
+function isSafeSessionFilename(sessionId: string): boolean {
+  return Boolean(sessionId) && !sessionId.includes("/") && !sessionId.includes("\\") && !sessionId.includes("..");
+}
+
+function findQoderSessionLog(
+  sessionId: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  cachedPath?: string,
+): string | null {
+  if (cachedPath && existsSync(cachedPath)) return cachedPath;
+  if (!isSafeSessionFilename(sessionId)) return null;
+  const root = qoderProjectsRoot(env);
+  const file = `${sessionId}.jsonl`;
+
+  const cwdCandidates: string[] = [];
+  if (cwd) {
+    cwdCandidates.push(cwd);
+    try {
+      const real = realpathSync(cwd);
+      if (real && real !== cwd) cwdCandidates.push(real);
+    } catch {
+      // ignore
+    }
+  }
+  for (const dir of cwdCandidates) {
+    const direct = join(root, encodeClaudeProjectDir(dir), file);
+    if (existsSync(direct)) return direct;
+  }
+
+  try {
+    const rootDirect = join(root, file);
+    if (existsSync(rootDirect)) return rootDirect;
+    const entries = readdirSync(root, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const candidate = join(root, entry.name, file);
+      if (existsSync(candidate)) return candidate;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export interface QoderSessionUsage {
+  contextRatio: number;
+  contextWindow?: { used: number; total: number };
+}
+
+/**
+ * Qoder CLI does not currently emit ACP `usage_update` notifications, but it
+ * writes `message.usage.context_usage_ratio` (and optionally
+ * `runtime-config.contextWindow`) into `~/.qoder/projects/<cwd>/<sessionId>.jsonl`.
+ * Best effort: returns null if the log does not exist or has no usage yet.
+ */
+export function lastQoderSessionUsage(
+  sessionId: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv = process.env,
+  cachedPath?: string,
+): { path: string; usage: QoderSessionUsage } | null {
+  const path = findQoderSessionLog(sessionId, cwd, env, cachedPath);
+  if (!path) return null;
+
+  let size = 0;
+  try {
+    size = statSync(path).size;
+  } catch {
+    return null;
+  }
+  if (size <= 0) return null;
+
+  const tailBytes = 256 * 1024;
+  let tail: string;
+  try {
+    tail = readTail(path, tailBytes);
+  } catch {
+    return null;
+  }
+
+  let ratio: number | null = null;
+  let contextWindow: number | null = null;
+
+  const tailLines = tail.split("\n");
+  for (let i = tailLines.length - 1; i >= 0; i--) {
+    const line = tailLines[i].trim();
+    if (!line || line[0] !== "{") continue;
+    let row: Record<string, unknown>;
+    try {
+      row = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (contextWindow === null && row.type === "runtime-config") {
+      const cw = row.contextWindow;
+      if (typeof cw === "number" && Number.isFinite(cw) && cw > 0) {
+        contextWindow = cw;
+      }
+    }
+    if (ratio === null && row.type === "assistant") {
+      const msg = row.message as { usage?: Record<string, unknown> } | undefined;
+      const rawRatio = msg?.usage?.context_usage_ratio;
+      if (typeof rawRatio === "number" && Number.isFinite(rawRatio) && rawRatio >= 0) {
+        ratio = rawRatio;
+      }
+    }
+    if (ratio !== null && contextWindow !== null) break;
+  }
+
+  if (ratio === null) return null;
+
+  if (contextWindow === null && size > tailBytes) {
+    try {
+      const headLines = readHead(path, 32 * 1024).split("\n");
+      for (const raw of headLines) {
+        const line = raw.trim();
+        if (!line || line[0] !== "{") continue;
+        try {
+          const row = JSON.parse(line) as Record<string, unknown>;
+          if (row.type === "runtime-config" && typeof row.contextWindow === "number" && Number.isFinite(row.contextWindow) && row.contextWindow > 0) {
+            contextWindow = row.contextWindow;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const usage: QoderSessionUsage = {
+    contextRatio: ratio,
+    ...(contextWindow !== null
+      ? { contextWindow: { used: Math.round(ratio * contextWindow), total: contextWindow } }
+      : {}),
+  };
+  return { path, usage };
+}
+
+const QODER_USAGE_POLL_MS = 2500;
+
+function pollQoderUsageFallback(live: Live, force: boolean): Record<string, unknown> | null {
+  if (!isQoderAgent(live.agentId) || live.turnUsageSeen || !live.session.id) return null;
+  const nowMs = Date.now();
+  if (!force && live.lastQoderUsageCheckAt && nowMs - live.lastQoderUsageCheckAt < QODER_USAGE_POLL_MS) {
+    return null;
+  }
+  live.lastQoderUsageCheckAt = nowMs;
+  const found = lastQoderSessionUsage(live.session.id, live.cwd, { ...process.env, ...live.agentEnv }, live.qoderLogPath);
+  if (!found) return null;
+  live.qoderLogPath = found.path;
+  if (!force && live.lastQoderRatio === found.usage.contextRatio) return null;
+  live.lastQoderRatio = found.usage.contextRatio;
+  return { type: "usage", usage: found.usage };
 }
 
 /**
@@ -1780,10 +1974,12 @@ function pump(live: Live): void {
                 ? emptyTurnNotice(live.agentId, live.agentEntry.stderrTail)
                 : null;
             const turnEnd = agentError && !chat ? { ...end, error: agentError } : end;
+            const fallbackUsage = pollQoderUsageFallback(live, true);
             flush(live);
             notify("events", {
               key: live.key,
               events: [
+                ...(fallbackUsage ? [fallbackUsage as SessionEvent] : []),
                 ...(notice ? [{ type: "notice", level: "warn", text: notice } as SessionEvent] : []),
                 { type: "turn_end", ...turnEnd },
               ],
@@ -1838,7 +2034,23 @@ function pump(live: Live): void {
         }
         const normalized = normalize(event);
         if (normalized) {
+          if (normalized.type === "usage") {
+            const u = (normalized as { usage?: Record<string, unknown> }).usage;
+            const cw = u?.contextWindow as { total?: unknown } | undefined;
+            if ((typeof cw?.total === "number" && cw.total > 0) || typeof u?.contextRatio === "number") {
+              live.turnUsageSeen = true;
+            }
+          }
           for (const out of absorbStartupBanner(live, normalized as SessionEvent)) enqueue(live, out);
+          if (
+            live.turnActive &&
+            (normalized.type === "tool_call" ||
+              normalized.type === "tool_call_update" ||
+              normalized.type === "message_delta")
+          ) {
+            const midUsage = pollQoderUsageFallback(live, false);
+            if (midUsage) enqueue(live, midUsage as SessionEvent);
+          }
         }
         // Permission requests block the agent: deliver them without waiting for the window.
         if (event.type === "permission_request") flush(live);
@@ -2265,6 +2477,7 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         turnOutput: 0,
         turnStartedAt: 0,
         pendingSteers: [],
+        turnUsageSeen: false,
       };
       // Seed from the session's own options so the "applied before the error"
       // check compares against what the agent really reports, not an empty set.
@@ -2272,10 +2485,18 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       ensureCurrentModel(described.configOptions);
       live.lastConfigOptions = described.configOptions;
       live.startupBanner = startupBanner(session.raw) ?? undefined;
+      const resumedUsage =
+        resumed && isQoderAgent(agent.id) && session.id
+          ? lastQoderSessionUsage(session.id, cwd, { ...process.env, ...live.agentEnv })
+          : null;
+      if (resumedUsage) {
+        live.qoderLogPath = resumedUsage.path;
+        live.lastQoderRatio = resumedUsage.usage.contextRatio;
+      }
       lives.set(key, live);
       installed = true; // the live now owns this adapter reservation
       pump(live);
-      return described;
+      return resumedUsage ? { ...described, usage: resumedUsage.usage } : described;
     } catch (error) {
       checkCurrent();
       if (entry) {
@@ -2320,6 +2541,8 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
         live.turnOutput = 0;
         live.turnStartedAt = Date.now();
         live.pendingSteers = [];
+        live.turnUsageSeen = false;
+        live.lastQoderUsageCheckAt = 0;
         armWatchdog(live, 1);
       };
       await settleAfterCancel(live);

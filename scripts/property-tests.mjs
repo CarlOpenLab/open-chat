@@ -869,4 +869,43 @@ await property("Managed npx ACP bridge parsing, native binary health, direct lau
   }
 });
 
+await property("lastQoderSessionUsage extracts contextRatio and optional contextWindow from Qoder JSONL", () => {
+  const root = mkdtempSync(join(tmpdir(), "xchat-qoder-usage-"));
+  try {
+    const qoderDir = join(root, ".qoder");
+    const projDir = join(qoderDir, "projects", "-tmp-demo");
+    mkdirSync(projDir, { recursive: true });
+
+    const sidRatio = "11111111-2222-4333-8444-555555555555";
+    writeFileSync(
+      join(projDir, `${sidRatio}.jsonl`),
+      [
+        JSON.stringify({ type: "runtime-config", model: "kmodel", contextWindow: null }),
+        JSON.stringify({ type: "assistant", message: { usage: { context_usage_ratio: 0.15 } } }),
+        JSON.stringify({ type: "assistant", message: { usage: { context_usage_ratio: 0.31975 } } }),
+      ].join("\n") + "\n",
+    );
+    const gotRatio = sidecar.lastQoderSessionUsage(sidRatio, "/tmp/demo", { QODER_CONFIG_DIR: qoderDir });
+    assert.ok(gotRatio);
+    assert.deepEqual(gotRatio.usage, { contextRatio: 0.31975 });
+
+    const sidCW = "66666666-7777-4888-8999-aaaaaaaaaaaa";
+    writeFileSync(
+      join(projDir, `${sidCW}.jsonl`),
+      [
+        JSON.stringify({ type: "runtime-config", model: "kmodel", contextWindow: 200000 }),
+        JSON.stringify({ type: "assistant", message: { usage: { context_usage_ratio: 0.4 } } }),
+      ].join("\n") + "\n",
+    );
+    const gotCW = sidecar.lastQoderSessionUsage(sidCW, "/other/cwd", { QODER_CONFIG_DIR: qoderDir });
+    assert.ok(gotCW);
+    assert.deepEqual(gotCW.usage, {
+      contextRatio: 0.4,
+      contextWindow: { used: 80000, total: 200000 },
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 console.log(`\nALL ${passedProperties} PROPERTY SUITES PASSED!`);

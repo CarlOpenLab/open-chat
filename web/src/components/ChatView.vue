@@ -45,7 +45,7 @@ import { FORK_DIVIDER_TOP, forkDividerAnchor } from "../forkDivider";
 import { activeChatMenu, startTabRename } from "../chatTabs";
 import { findModelOption } from "../modelOptions";
 import { stripInjectedContext } from "../promptContext";
-import { userText, type Turn } from "../transcript";
+import { hasContextUsage, normalizeUsage, userText, type Turn } from "../transcript";
 import { describeBotAvatar, resolveBotAvatar } from "../botAvatar";
 import type { Block, PermissionOption, WorktreeStatus } from "../types";
 import { useDelayedFlag } from "../useDelayedFlag";
@@ -70,18 +70,35 @@ const selectedThoughtValue = computed(
   () => store.startingThoughts[meta.value.id] || meta.value.thoughtValue || undefined,
 );
 const transcript = computed(() => activeTranscript.value);
-const usage = computed(() => live.value?.usage);
-const contextPct = computed(() => {
-  const w = usage.value?.contextWindow;
-  if (!w || !w.total) return null;
-  return Math.min(100, Math.round((w.used / w.total) * 100));
+const usage = computed(() => {
+  const liveUsage = normalizeUsage(live.value?.usage);
+  if (hasContextUsage(liveUsage)) return liveUsage;
+  const savedUsage = transcript.value?.lastUsage ?? null;
+  if (hasContextUsage(savedUsage)) return savedUsage;
+  return liveUsage ?? savedUsage;
 });
-const usageLabel = computed(() => {
-  const w = usage.value?.contextWindow;
-  if (!w) return "";
-  const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
-  const cost = usage.value?.costUsd ? ` · $${usage.value.costUsd.toFixed(2)}` : "";
-  return `上下文 ${k(w.used)} / ${k(w.total)} tokens${cost}`;
+const contextPct = computed(() => {
+  const u = usage.value;
+  if (!u) return null;
+  const w = u.contextWindow;
+  if (w && w.total > 0) return Math.min(100, Math.max(0, Math.round((w.used / w.total) * 100)));
+  if (typeof u.contextRatio === "number" && Number.isFinite(u.contextRatio) && u.contextRatio >= 0) {
+    return Math.min(100, Math.max(0, Math.round(u.contextRatio * 100)));
+  }
+  return null;
+});
+const usageTooltip = computed(() => {
+  const u = usage.value;
+  const pct = contextPct.value;
+  if (!u || pct === null) return "";
+  const cost = u.costUsd ? ` · $${u.costUsd.toFixed(2)}` : "";
+  const w = u.contextWindow;
+  if (w && w.total > 0) {
+    const k = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n));
+    return `上下文 ${k(w.used)} / ${k(w.total)} tokens${cost}（上下文已用 ${pct}%）`;
+  }
+  const exactPct = typeof u.contextRatio === "number" ? (u.contextRatio * 100).toFixed(1) : String(pct);
+  return `上下文已用 ${exactPct}%${cost}`;
 });
 const activeBot = computed(() => botById(meta.value.botId));
 const botDisplayName = computed(() => activeBot.value?.name || meta.value.botName || "Bot");
@@ -943,8 +960,8 @@ async function changeDir(path: string) {
                   </span>
                 </button>
               </Tooltip>
-              <div v-if="contextPct !== null" class="flex-none flex items-center">
-                <Tooltip :title="`${usageLabel}（上下文已用 ${contextPct}%）`" :mouse-enter-delay="0.3">
+              <div v-if="contextPct !== null" class="ml-auto flex-none flex items-center">
+                <Tooltip :title="usageTooltip" :mouse-enter-delay="0.3">
                   <div
                     class="inline-flex items-center gap-[5px] h-6 pl-1 pr-1.5 rounded-[7px] cursor-default hover:bg-hover"
                     data-testid="sender-context-usage"

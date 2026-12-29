@@ -1674,7 +1674,7 @@ defineExpose({ addFiles });
       </Dropdown>
 
       <template v-if="!hideCwd">
-        <span class="w-[1px] h-3 bg-line-strong mx-[2px]" />
+        <span class="w-[1px] h-3 bg-line-strong mx-[2px] flex-none" />
 
         <span
           class="inline-flex items-center flex-[0_1_auto] min-w-0 max-w-[230px]"
@@ -1695,7 +1695,7 @@ defineExpose({ addFiles });
             variant="borderless"
             size="small"
             :suffix="null"
-            class="xc-cwd-select"
+            class="xc-cwd-select max-w-full"
             placeholder="无工作目录"
             @open-change="(v: boolean) => (cwdSelectOpen = v)"
             @change="onProjectChange"
@@ -1717,7 +1717,7 @@ defineExpose({ addFiles });
       </template>
 
       <template v-if="!hideCwd && isGitRepo">
-        <span class="w-[1px] h-3 bg-line-strong mx-[2px]" />
+        <span class="w-[1px] h-3 bg-line-strong mx-[2px] flex-none" />
         <Popover
           :open="branchPopoverOpen"
           trigger="click"

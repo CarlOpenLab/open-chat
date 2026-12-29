@@ -10,6 +10,7 @@ import type {
   SpaceEvent,
   SpaceMention,
   ToolCall,
+  Usage,
 } from "./types";
 
 export type Segment =
@@ -40,8 +41,57 @@ export interface Turn {
 
 export interface Transcript {
   turns: Turn[];
+  /** Latest usage snapshot observed in live `usage` or persisted `turn_end.usage` events. */
+  lastUsage?: Usage;
   /** Bumped on every change, for cheap watchers (auto-scroll). */
   version: number;
+}
+
+function finiteNumber(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
+/** Normalizes raw ACP/persisted usage maps into the typed `Usage` shape. */
+export function normalizeUsage(raw: Record<string, unknown> | Usage | null | undefined): Usage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const out: Usage = {};
+
+  const cw = r.contextWindow && typeof r.contextWindow === "object" ? (r.contextWindow as Record<string, unknown>) : null;
+  const used = finiteNumber(cw?.used) ?? finiteNumber(r.used);
+  const total = finiteNumber(cw?.total) ?? finiteNumber(cw?.size) ?? finiteNumber(r.size);
+  if (used !== undefined && total !== undefined && total > 0 && used >= 0) {
+    out.contextWindow = { used, total };
+  }
+
+  const ratio = finiteNumber(r.contextRatio) ?? finiteNumber(r.context_usage_ratio);
+  if (ratio !== undefined && ratio >= 0) {
+    out.contextRatio = ratio;
+  }
+
+  const costUsd = finiteNumber(r.costUsd) ?? finiteNumber(r.totalCostUSD);
+  if (costUsd !== undefined && costUsd >= 0) out.costUsd = costUsd;
+
+  const inputTokens = finiteNumber(r.inputTokens) ?? finiteNumber(r.input_tokens);
+  if (inputTokens !== undefined && inputTokens >= 0) out.inputTokens = inputTokens;
+
+  const outputTokens = finiteNumber(r.outputTokens) ?? finiteNumber(r.output_tokens);
+  if (outputTokens !== undefined && outputTokens >= 0) out.outputTokens = outputTokens;
+
+  const totalTokens = finiteNumber(r.totalTokens) ?? finiteNumber(r.total_tokens);
+  if (totalTokens !== undefined && totalTokens >= 0) out.totalTokens = totalTokens;
+
+  const credits = finiteNumber(r.credits) ?? finiteNumber(r.credit);
+  if (credits !== undefined && credits >= 0) out.credits = credits;
+
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/** True when a usage snapshot can render a context window percentage. */
+export function hasContextUsage(u: Usage | null | undefined): boolean {
+  if (!u) return false;
+  if (u.contextWindow && u.contextWindow.total > 0 && Number.isFinite(u.contextWindow.used)) return true;
+  return typeof u.contextRatio === "number" && Number.isFinite(u.contextRatio) && u.contextRatio >= 0;
 }
 
 type SegmentContainer = { segments: Segment[] };
@@ -283,6 +333,9 @@ function applyOne(tr: Transcript, e: HostEvent): void {
       return;
     }
     case "notice": {
+      if (e.text.includes("无法恢复之前的上下文")) {
+        tr.lastUsage = undefined;
+      }
       const turn = tr.turns[tr.turns.length - 1];
       const seg: Extract<Segment, { kind: "notice" }> = {
         kind: "notice",
@@ -309,7 +362,14 @@ function applyOne(tr: Transcript, e: HostEvent): void {
       }
       return;
     }
+    case "usage": {
+      const parsed = normalizeUsage(e.usage);
+      if (parsed) tr.lastUsage = parsed;
+      return;
+    }
     case "turn_end": {
+      const parsed = normalizeUsage(e.usage);
+      if (parsed) tr.lastUsage = parsed;
       const last = tr.turns[tr.turns.length - 1];
       if (last?.end) return; // a repeated end for a turn already closed
       const turn = currentTurn(tr, t);

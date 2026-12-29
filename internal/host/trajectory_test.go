@@ -365,3 +365,80 @@ db.close();
 		t.Fatalf("second message = %+v", doc.Messages[1])
 	}
 }
+
+func TestHistoricalUsageFromEventsAndResetNotice(t *testing.T) {
+	events := []Event{
+		{"type": "user_message", "id": "u1"},
+		{"type": "turn_end", "stopReason": "end_turn", "usage": map[string]any{
+			"contextWindow": map[string]any{"used": float64(60115), "total": float64(300000)},
+			"costUsd":       0.12,
+		}},
+	}
+	got := historicalUsageFromEvents(events)
+	if got == nil {
+		t.Fatal("expected historical usage from turn_end")
+	}
+	cw, ok := got["contextWindow"].(map[string]any)
+	if !ok || cw["used"] != float64(60115) || cw["total"] != float64(300000) {
+		t.Fatalf("unexpected contextWindow: %#v", got)
+	}
+
+	// A session reset notice after the last usage must clear stale context usage.
+	events = append(events, Event{"type": "notice", "level": "info", "text": "Qoder 无法恢复之前的上下文，接下来是一个新的会话"})
+	if got := historicalUsageFromEvents(events); got != nil {
+		t.Fatalf("expected nil after reset notice, got %#v", got)
+	}
+}
+
+func TestReadQoderContextUsageAndOpenHydration(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	qoderRoot := filepath.Join(home, "qoder-config")
+	t.Setenv("QODER_CONFIG_DIR", qoderRoot)
+
+	// 1) Ratio-only Qoder log (contextWindow: null)
+	sidRatio := "11111111-2222-4333-8444-555555555555"
+	logRatio := strings.Join([]string{
+		`{"type":"runtime-config","model":"kmodel","contextWindow":null}`,
+		`{"type":"assistant","message":{"usage":{"context_usage_ratio":0.25}}}`,
+		`{"type":"assistant","message":{"usage":{"context_usage_ratio":0.31975}}}`,
+	}, "\n") + "\n"
+	writeTrajectoryFixture(t, filepath.Join(qoderRoot, "projects", "-tmp-proj", sidRatio+".jsonl"), []byte(logRatio))
+
+	u := readQoderContextUsage("/tmp/proj", sidRatio)
+	if u == nil || u["contextRatio"] != 0.31975 {
+		t.Fatalf("ratio-only usage = %#v", u)
+	}
+	if _, hasCW := u["contextWindow"]; hasCW {
+		t.Fatalf("unexpected contextWindow when runtime-config contextWindow is null: %#v", u)
+	}
+
+	// 2) Qoder log with numeric contextWindow + API.Open hydration
+	sidCW := "66666666-7777-4888-8999-aaaaaaaaaaaa"
+	logCW := strings.Join([]string{
+		`{"type":"runtime-config","model":"kmodel","contextWindow":200000}`,
+		`{"type":"assistant","message":{"usage":{"context_usage_ratio":0.4}}}`,
+	}, "\n") + "\n"
+	writeTrajectoryFixture(t, filepath.Join(qoderRoot, "projects", "-tmp-proj", sidCW+".jsonl"), []byte(logCW))
+
+	h, api := newTestSpaceHost(t)
+	meta := Meta{
+		ID:           "conv-qoder-hist",
+		AgentID:      "qoder",
+		AgentName:    "Qoder",
+		Cwd:          "/tmp/proj",
+		AcpSessionID: sidCW,
+	}
+	h.store.create(meta)
+	conv, err := api.Open(meta.ID)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	if conv.Live.Usage == nil || conv.Live.Usage["contextRatio"] != 0.4 {
+		t.Fatalf("Open hydrated Live.Usage = %#v", conv.Live.Usage)
+	}
+	cw, ok := conv.Live.Usage["contextWindow"].(map[string]any)
+	if !ok || cw["used"] != 80000 || cw["total"] != 200000 {
+		t.Fatalf("Open hydrated contextWindow = %#v", conv.Live.Usage["contextWindow"])
+	}
+}
