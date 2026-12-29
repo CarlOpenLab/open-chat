@@ -182,6 +182,8 @@ export const store = reactive({
     Math.max(360, Number(localStorage.getItem("x-chat.workspaceDockedWidth.v2")) || 520),
   ),
   workspaceExpanded: localStorage.getItem("x-chat.workspaceExpanded") === "1",
+  /** True while the right panel width is animating. Chat column stays frozen so the transcript does not reflow each frame. */
+  workspaceLayoutAnimating: false,
   workspaceFileMode: "tree" as WorkspaceFileMode,
   /** In space mode, toggles the right Files pane between the working directory, active session directory, and space metadata directory. */
   spaceFileScope: "workspace" as "workspace" | "session" | "meta",

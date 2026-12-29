@@ -3,9 +3,10 @@ import { XMarkdown, type MarkedConfig } from "@antdv-next/x-markdown";
 import { computed, provide, type Component } from "vue";
 import { markdownConfig } from "../markdown";
 import { isDark } from "../store";
-import { markdownDarkKey, markdownRunIdKey } from "../theme-keys";
+import { markdownDarkKey, markdownImageContextKey, markdownRunIdKey } from "../theme-keys";
 import CodeBlock from "./CodeBlock.vue";
 import LinkBlock from "./LinkBlock.vue";
+import MarkdownImage from "./MarkdownImage.vue";
 import MentionChip from "./MentionChip.vue";
 
 /**
@@ -19,11 +20,13 @@ const props = defineProps<{
   className?: string;
   config?: MarkedConfig;
   spaceRunId?: string;
+  cwd?: string;
 }>();
 
 const components: Record<string, Component> = {
   code: CodeBlock,
   a: LinkBlock,
+  img: MarkdownImage,
   "xc-mention": MentionChip,
 };
 const animationConfig = { fadeDuration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
@@ -48,6 +51,10 @@ provide(
   markdownRunIdKey,
   computed(() => props.spaceRunId ?? ""),
 );
+provide(markdownImageContextKey, {
+  cwd: computed(() => props.cwd ?? ""),
+  streaming: computed(() => props.streaming),
+});
 </script>
 
 <template>

@@ -559,23 +559,27 @@ func (h *Host) ensureFileServer() (string, string, error) {
 	}
 
 	mux := http.NewServeMux()
-	handle := func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Range")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
+	withFileServerAuth := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Range")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			got := r.URL.Query().Get("token")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+				httpError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			next(w, r)
 		}
-		got := r.URL.Query().Get("token")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-			httpError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		serveWorkspaceFile(w, r)
 	}
-	mux.HandleFunc("GET /api/workspace/file", handle)
-	mux.HandleFunc("OPTIONS /api/workspace/file", handle)
+	mux.HandleFunc("GET /api/workspace/file", withFileServerAuth(serveWorkspaceFile))
+	mux.HandleFunc("OPTIONS /api/workspace/file", withFileServerAuth(serveWorkspaceFile))
+	mux.HandleFunc("GET /api/local-image", withFileServerAuth(serveLocalImage))
+	mux.HandleFunc("OPTIONS /api/local-image", withFileServerAuth(serveLocalImage))
 
 	srv := &http.Server{Handler: mux}
 	go func() {

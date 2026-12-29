@@ -1984,6 +1984,12 @@ export const Host = {
   listTransferJobs: bind<[], TransferJob[]>("Host.ListTransferJobs", () => []),
   listWorktrees: bind<[string], WorktreeInfo[]>("Host.ListWorktrees", (repoDir: string) => [repoDir]),
   /**
+   * LocalImageInfo resolves a local image referenced by Markdown/HTML (absolute
+   * path, file:// URL, ~/ path, or cwd-relative path, also outside cwd) to a
+   * streaming HTTP image URL.
+   */
+  localImageInfo: bind<[string, string], WorkspaceFileInfo>("Host.LocalImageInfo", (cwd: string, src: string) => [cwd, src]),
+  /**
    * MergeSpaceWorktree merges one Space worker's isolated worktree branch back
    * into the Space's base branch ("merge" or "squash") and optionally cleans up.
    */

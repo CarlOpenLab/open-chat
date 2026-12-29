@@ -394,6 +394,39 @@
   transition: opacity 0.18s var(--ease), transform 0.22s var(--ease);
 }
 
+/* Right workspace panel. Only the clip slot animates width.
+   The surface is pinned to the screen edge so its box never moves or
+   resizes, and the chat stage is frozen so the transcript does not
+   reflow each frame. */
+.xc-workspace-slot.is-open,
+.xc-workspace-slot.is-width-anim {
+  /* Inside the slot's own border-box so ChatTabsBar (z-11) cannot paint over it. */
+  border-left: 1px solid var(--border);
+}
+.xc-workspace-slot.is-width-anim {
+  transition: width 0.24s var(--ease);
+}
+.xc-workspace-slot.is-width-anim.is-closing {
+  transition-duration: 0.22s;
+}
+/* Backdrop-filter is re-rasterized on every clip change in WKWebView.
+   Swap it for a flat fill for the length of the width transition. */
+.xc-workspace-slot.is-width-anim .xc-workspace-inner {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background-color: var(--modal-bg);
+}
+main.is-ws-animating > .xc-stage {
+  overflow: hidden;
+}
+main.is-ws-animating > .xc-stage > * {
+  width: var(--xc-freeze-w);
+  min-width: var(--xc-freeze-w);
+  max-width: var(--xc-freeze-w);
+  align-self: flex-start;
+  box-sizing: border-box;
+}
+
 /* TerminalPane xterm container */
 .xc-term-mount .xterm {
   width: 100%;

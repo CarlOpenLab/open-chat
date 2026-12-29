@@ -29,3 +29,11 @@ export const spaceMarkdownKey: InjectionKey<SpaceMarkdownContext> = Symbol("spac
 
 /** Current bot_run id owning a TextBlock inside SpaceView. */
 export const markdownRunIdKey: InjectionKey<ComputedRef<string>> = Symbol("markdown-run-id");
+
+export interface MarkdownImageContext {
+  cwd: ComputedRef<string>;
+  streaming: ComputedRef<boolean>;
+}
+
+/** Workspace cwd and streaming flag shared with MarkdownImage without churning XMarkdown options. */
+export const markdownImageContextKey: InjectionKey<MarkdownImageContext> = Symbol("markdown-image-context");

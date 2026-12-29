@@ -31,6 +31,7 @@ import {
   globalNotifCount,
   globalPendingCount,
   globalRunningCount,
+  isMobile,
   openWorkspaceNotifications,
   revealWorkspaceFileInTree,
   store,
@@ -1136,39 +1137,160 @@ async function onFileCtxAction(action: FileCtxAction) {
   }
 }
 
-// Smooth open/close & expand width animations (disabled during manual drag-resize)
+// Width animation is a clip of a stable-size surface. Toggling `transition`
+// in the same frame as `width` does not interpolate in WKWebView, and
+// resizing the glass element (or the chat transcript) every frame stutters.
+const WIDTH_ANIM_MS = 280;
 const animating = ref(false);
-const openCloseAnimating = ref(false);
+const slotWidth = ref(props.open ? effectiveWidth.value : 0);
+const surfaceWidth = ref(effectiveWidth.value);
 let animTimer: ReturnType<typeof setTimeout> | null = null;
+let animGeneration = 0;
+let widthTransitionPending = false;
 
-function triggerWidthAnimation(isOpenClose: boolean) {
-  if (resizing.value) return;
-  animating.value = true;
-  if (isOpenClose) openCloseAnimating.value = true;
-  if (animTimer) clearTimeout(animTimer);
-  animTimer = setTimeout(() => {
-    animating.value = false;
-    openCloseAnimating.value = false;
+function motionReduced() {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+}
+
+function stageEl(): HTMLElement | null {
+  return document.querySelector<HTMLElement>("main > .xc-stage");
+}
+
+function clearStageFreeze() {
+  store.workspaceLayoutAnimating = false;
+  stageEl()?.style.removeProperty("--xc-freeze-w");
+}
+
+function armStageFreeze(nextSlot: number) {
+  const stage = stageEl();
+  if (!stage) {
+    store.workspaceLayoutAnimating = false;
+    return;
+  }
+  const mainW = stage.parentElement?.getBoundingClientRect().width ?? stage.getBoundingClientRect().width + slotWidth.value;
+  const target = Math.max(0, Math.round(mainW - nextSlot));
+  stage.style.setProperty("--xc-freeze-w", `${target}px`);
+  store.workspaceLayoutAnimating = true;
+}
+
+function cancelWidthAnim() {
+  animGeneration += 1;
+  animating.value = false;
+  widthTransitionPending = false;
+  if (animTimer) {
+    clearTimeout(animTimer);
     animTimer = null;
-  }, 260);
+  }
+  clearStageFreeze();
+}
+
+function finishWidthAnim(gen: number) {
+  if (gen !== animGeneration) return;
+  animating.value = false;
+  widthTransitionPending = false;
+  animTimer = null;
+  clearStageFreeze();
+  if (props.open && !resizing.value) {
+    slotWidth.value = effectiveWidth.value;
+    surfaceWidth.value = effectiveWidth.value;
+  }
+}
+
+function snapSlotWidth() {
+  cancelWidthAnim();
+  const next = props.open ? effectiveWidth.value : 0;
+  slotWidth.value = next;
+  if (props.open) surfaceWidth.value = effectiveWidth.value;
+}
+
+function visualSlotWidth(): number {
+  const slot = document.querySelector<HTMLElement>(".xc-workspace-slot");
+  return slot ? slot.getBoundingClientRect().width : slotWidth.value;
+}
+
+function runWidthTransition(gen: number, nextSlot: number) {
+  // Hold the wider surface so a shrink clips instead of opening a hole,
+  // and a grow reveals content that has already been laid out once.
+  widthTransitionPending = true;
+  surfaceWidth.value = Math.max(surfaceWidth.value, nextSlot > 0 ? nextSlot : surfaceWidth.value);
+  armStageFreeze(nextSlot);
+  animating.value = true;
+  nextTick(() => {
+    requestAnimationFrame(() => {
+      if (gen !== animGeneration) return;
+      slotWidth.value = nextSlot;
+      animTimer = setTimeout(() => finishWidthAnim(gen), WIDTH_ANIM_MS);
+    });
+  });
+}
+
+function startWidthTransition(nextSlot: number) {
+  if (resizing.value || motionReduced() || isMobile.value) {
+    snapSlotWidth();
+    return;
+  }
+  const gen = ++animGeneration;
+  if (animTimer) {
+    clearTimeout(animTimer);
+    animTimer = null;
+  }
+  // Inline width is the target, not the in-flight pixel width. Snapping
+  // back to the visual width lets a reversal interpolate instead of jumping.
+  if (animating.value) {
+    const visual = visualSlotWidth();
+    animating.value = false;
+    clearStageFreeze();
+    slotWidth.value = visual;
+    if (Math.round(visual) === Math.round(nextSlot)) {
+      widthTransitionPending = false;
+      slotWidth.value = nextSlot;
+      if (props.open) surfaceWidth.value = effectiveWidth.value;
+      return;
+    }
+    widthTransitionPending = true;
+    nextTick(() => {
+      requestAnimationFrame(() => {
+        if (gen !== animGeneration) return;
+        runWidthTransition(gen, nextSlot);
+      });
+    });
+    return;
+  }
+  if (Math.round(slotWidth.value) === Math.round(nextSlot)) {
+    widthTransitionPending = false;
+    if (props.open) surfaceWidth.value = effectiveWidth.value;
+    return;
+  }
+  runWidthTransition(gen, nextSlot);
 }
 
 watch(
   () => props.open,
-  () => triggerWidthAnimation(true),
+  (open) => startWidthTransition(open ? effectiveWidth.value : 0),
 );
 
 watch(
   () => store.workspaceExpanded,
   () => {
-    if (!props.open) return;
-    triggerWidthAnimation(false);
+    if (!props.open || resizing.value) return;
+    startWidthTransition(effectiveWidth.value);
   },
 );
 
 watch(isDockedSplit, () => {
-  if (!props.open) return;
-  triggerWidthAnimation(false);
+  if (!props.open || resizing.value) return;
+  startWidthTransition(effectiveWidth.value);
+});
+
+// Window resize and the left sidebar clamp the panel without a transition.
+// Defer so an explicit animation started in the same flush can win.
+watch(effectiveWidth, (w) => {
+  if (!props.open || resizing.value) return;
+  queueMicrotask(() => {
+    if (animating.value || widthTransitionPending || resizing.value || !props.open) return;
+    slotWidth.value = w;
+    surfaceWidth.value = w;
+  });
 });
 
 // Drag-to-resize left edge
@@ -1178,12 +1300,7 @@ let startW = 0;
 
 function onResizeStart(e: PointerEvent) {
   e.preventDefault();
-  if (animTimer) {
-    clearTimeout(animTimer);
-    animTimer = null;
-  }
-  animating.value = false;
-  openCloseAnimating.value = false;
+  cancelWidthAnim();
   resizing.value = true;
   startX = e.clientX;
   startW = effectiveWidth.value;
@@ -1192,6 +1309,8 @@ function onResizeStart(e: PointerEvent) {
     else store.workspaceWidth = startW;
     store.workspaceExpanded = false;
   }
+  slotWidth.value = startW;
+  surfaceWidth.value = startW;
   window.addEventListener("pointermove", onResizeMove);
   window.addEventListener("pointerup", onResizeEnd);
 }
@@ -1203,6 +1322,8 @@ function onResizeMove(e: PointerEvent) {
   const next = Math.min(maxW, Math.max(minW, startW + delta));
   if (isDockedSplit.value) store.workspaceDockedWidth = next;
   else store.workspaceWidth = next;
+  slotWidth.value = next;
+  surfaceWidth.value = next;
 }
 
 function onResizeEnd() {
@@ -1235,7 +1356,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  if (animTimer) clearTimeout(animTimer);
+  cancelWidthAnim();
   unsubSaved?.();
   window.removeEventListener("resize", onWindowResize);
   window.removeEventListener("pointermove", onResizeMove);
@@ -1256,23 +1377,18 @@ async function refreshFiles() {
 
 <template>
   <aside
-    class="xc-workspace-slot flex-none h-full min-h-0 relative overflow-hidden glass border-0 border-l border-solid z-8"
+    class="xc-workspace-slot flex-none min-w-0 h-full min-h-0 relative overflow-hidden z-8"
     :class="[
-      resizing ? 'select-none transition-none' : '',
-      animating
-        ? props.open
-          ? 'transition-[width,background-color,border-color,opacity] ease-xc duration-240'
-          : 'transition-[width,background-color,border-color,opacity] ease-xc duration-220'
-        : 'transition-none',
-      props.open
-        ? 'is-open bg-sidebar border-l-line opacity-100'
-        : 'bg-transparent border-l-transparent opacity-0 pointer-events-none',
+      resizing ? 'select-none' : '',
+      animating && !resizing ? (props.open ? 'is-width-anim' : 'is-width-anim is-closing') : '',
+      props.open ? 'is-open' : '',
+      !props.open && !animating ? 'pointer-events-none' : '',
     ]"
-    :style="{ width: props.open ? `${effectiveWidth}px` : '0px' }"
+    :style="{ width: `${slotWidth}px` }"
   >
     <div
-      class="xc-workspace-inner w-full h-full min-h-0 flex flex-col relative"
-      :style="openCloseAnimating || !props.open ? { width: `${effectiveWidth}px` } : undefined"
+      class="xc-workspace-inner absolute top-0 right-0 bottom-0 min-h-0 flex flex-col glass bg-sidebar"
+      :style="{ width: `${surfaceWidth}px` }"
     >
       <div
         v-if="props.open"

@@ -1523,6 +1523,13 @@ func (a *API) WorkspaceFileInfo(cwd, relPath string) (WorkspaceFileInfo, error) 
 	return a.h.workspaceFileInfo(cwd, relPath)
 }
 
+// LocalImageInfo resolves a local image referenced by Markdown/HTML (absolute
+// path, file:// URL, ~/ path, or cwd-relative path, also outside cwd) to a
+// streaming HTTP image URL.
+func (a *API) LocalImageInfo(cwd, src string) (WorkspaceFileInfo, error) {
+	return a.h.localImageInfo(cwd, src)
+}
+
 func (a *API) WorkspaceCreate(cwd, relPath string, isDir bool) error {
 	return createWorkspaceEntry(cwd, relPath, isDir)
 }

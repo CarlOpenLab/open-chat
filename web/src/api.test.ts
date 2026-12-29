@@ -3,7 +3,8 @@ import { apply, answerText, emptyTranscript } from "./transcript";
 
 vi.mock("mygo-runtime", () => ({ call: vi.fn(), isMyGo: () => false, on: vi.fn() }));
 vi.mock("./remote/hosts", () => ({
-  fetchEncryptedWorkspaceBlobURL: vi.fn(), getActiveRemoteConnection: () => null,
+  fetchEncryptedWorkspaceBlobURL: vi.fn(), fetchEncryptedLocalImageBlobURL: vi.fn(),
+  getActiveRemoteConnection: () => null,
   isRemoteActive: () => false, subscribeRemotePush: vi.fn(),
 }));
 import { subscribe } from "./api";

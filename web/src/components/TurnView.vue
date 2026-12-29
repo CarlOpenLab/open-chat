@@ -580,7 +580,7 @@ const actionItems = computed<ActionItemType[]>(() => {
                 {{ block.text }}
               </div>
               <div v-else-if="block.kind === 'text'" class="mb-[6px]">
-                <TextBlock :content="block.text" :streaming="streaming && block.isLast" />
+                <TextBlock :content="block.text" :streaming="streaming && block.isLast" :cwd="activeMeta?.cwd || ''" />
               </div>
             </template>
 

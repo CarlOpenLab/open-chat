@@ -191,6 +191,21 @@ export async function fetchEncryptedWorkspaceBlobURL(cwd: string, relPath: strin
   return url;
 }
 
+export async function fetchEncryptedLocalImageBlobURL(cwd: string, src: string, modTime: number): Promise<string> {
+  if (!activeConn) throw new Error("远程桌面未连接");
+  const cacheKey = `local-image:${remoteState.activeHostId}:${cwd}:${src}:${modTime}`;
+  const hit = blobUrlCache.find((e) => e.key === cacheKey);
+  if (hit) return hit.url;
+  const { blob } = await activeConn.fetchBlob(cwd, src, { localImage: true });
+  const url = URL.createObjectURL(blob);
+  blobUrlCache.push({ key: cacheKey, url });
+  if (blobUrlCache.length > 24) {
+    const old = blobUrlCache.shift();
+    if (old) URL.revokeObjectURL(old.url);
+  }
+  return url;
+}
+
 function revokeAllBlobURLs() {
   while (blobUrlCache.length > 0) {
     const old = blobUrlCache.shift();

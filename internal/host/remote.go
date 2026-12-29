@@ -940,6 +940,7 @@ type remoteWireMsg struct {
 	Push         *Push             `json:"push,omitempty"`
 	Cwd          string            `json:"cwd,omitempty"`
 	Path         string            `json:"path,omitempty"`
+	LocalImage   bool              `json:"localImage,omitempty"`
 	MimeType     string            `json:"mimeType,omitempty"`
 	Size         int64             `json:"size,omitempty"`
 	Seq          int               `json:"seq,omitempty"`
@@ -1344,7 +1345,17 @@ func (rm *RemoteManager) handleRemoteRPC(ctx context.Context, sess *remoteSessio
 }
 
 func (rm *RemoteManager) handleRemoteBlob(ctx context.Context, sess *remoteSession, msg remoteWireMsg) {
-	fullPath, info, err := resolveWorkspacePath(msg.Cwd, msg.Path)
+	var (
+		fullPath string
+		info     os.FileInfo
+		mt       string
+		err      error
+	)
+	if msg.LocalImage {
+		fullPath, info, mt, err = resolveLocalImagePath(msg.Cwd, msg.Path)
+	} else {
+		fullPath, info, err = resolveWorkspacePath(msg.Cwd, msg.Path)
+	}
 	if err != nil {
 		b, _ := json.Marshal(remoteWireMsg{Kind: "blob_err", ID: msg.ID, Error: err.Error()})
 		sess.enqueue(ctx, b, false)
@@ -1363,7 +1374,9 @@ func (rm *RemoteManager) handleRemoteBlob(ctx context.Context, sess *remoteSessi
 	}
 	defer f.Close()
 
-	mt := workspaceMimeType(msg.Path)
+	if mt == "" {
+		mt = workspaceMimeType(msg.Path)
+	}
 	if mt == "" {
 		mt = "application/octet-stream"
 	}

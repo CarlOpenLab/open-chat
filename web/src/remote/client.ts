@@ -64,6 +64,7 @@ interface WireMessage {
   push?: Push;
   cwd?: string;
   path?: string;
+  localImage?: boolean;
   mimeType?: string;
   size?: number;
   seq?: number;
@@ -554,7 +555,11 @@ export class RemoteConnection {
     });
   }
 
-  fetchBlob(cwd: string, path: string): Promise<{ blob: Blob; mimeType: string; size: number }> {
+  fetchBlob(
+    cwd: string,
+    path: string,
+    opts?: { localImage?: boolean },
+  ): Promise<{ blob: Blob; mimeType: string; size: number }> {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error("远程桌面未连接"));
     }
@@ -571,7 +576,13 @@ export class RemoteConnection {
         reject,
         timer,
       });
-      void this.sendEncrypted({ kind: "blob_req", id, cwd, path }).catch((err) => {
+      void this.sendEncrypted({
+        kind: "blob_req",
+        id,
+        cwd,
+        path,
+        ...(opts?.localImage ? { localImage: true } : {}),
+      }).catch((err) => {
         if (this.pendingBlobs.delete(id)) {
           clearTimeout(timer);
           reject(err instanceof Error ? err : new Error(String(err)));

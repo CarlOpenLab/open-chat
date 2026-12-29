@@ -1,4 +1,9 @@
 import type { MarkedConfig } from "@antdv-next/x-markdown";
+import {
+  renderMarkdownImageToken,
+  spaceImagePathExtension,
+  walkMarkdownImageTokens,
+} from "./markdownImage";
 
 /**
  * marked's GFM autolink only stops at ASCII whitespace and trims ASCII
@@ -49,10 +54,16 @@ const cjkBareLinkExtension: NonNullable<MarkedConfig["extensions"]>[number] = {
   },
 };
 
+const imageMarkdownConfig = {
+  renderer: { image: renderMarkdownImageToken },
+  walkTokens: walkMarkdownImageTokens,
+};
+
 export const markdownConfig: MarkedConfig = {
   breaks: true,
   gfm: true,
-  extensions: [cjkBareLinkExtension],
+  ...imageMarkdownConfig,
+  extensions: [cjkBareLinkExtension, spaceImagePathExtension],
 };
 
 function escapeRegExp(s: string): string {
@@ -124,6 +135,7 @@ export function createSpaceMarkdownConfig(memberNames: readonly string[]): Marke
   return {
     breaks: true,
     gfm: true,
-    extensions: [cjkBareLinkExtension, spaceMentionExtension],
+    ...imageMarkdownConfig,
+    extensions: [cjkBareLinkExtension, spaceMentionExtension, spaceImagePathExtension],
   };
 }

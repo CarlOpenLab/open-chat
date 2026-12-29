@@ -2,10 +2,11 @@
 import { defineComponent, h, type VNode } from "vue";
 import { renderFileIcon } from "../fileIcons";
 import { activeWorkspaceCwd, resolveWorkspaceRelPath } from "../store";
+import MarkdownImage from "./MarkdownImage.vue";
 
 function hasImageNode(nodes: VNode[]): boolean {
   for (const n of nodes) {
-    if (n.type === "img") return true;
+    if (n.type === "img" || n.type === MarkdownImage) return true;
     if (Array.isArray(n.children) && hasImageNode(n.children as VNode[])) return true;
   }
   return false;

@@ -380,9 +380,10 @@ onBeforeUnmount(() => {
                 </div>
                 <main
                   class="flex-1 min-w-0 flex relative z-1 bg-transparent"
+                  :class="{ 'is-ws-animating': store.workspaceLayoutAnimating }"
                   :inert="isMobile && !store.sidebarCollapsed"
                 >
-                  <div class="flex-1 min-w-0 flex flex-col h-full min-h-0">
+                  <div class="xc-stage flex-1 min-w-0 flex flex-col h-full min-h-0">
                     <ChatTabsBar v-if="store.navMode !== 'space'" />
                     <template v-if="store.navMode === 'space'">
                       <SpaceView v-if="store.activeSpaceId && store.spaces[store.activeSpaceId]" />

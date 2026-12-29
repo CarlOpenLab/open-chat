@@ -3,6 +3,7 @@
 // when controlling a remote desktop host.
 import { call as mygoCall, isMyGo, on as mygoOn } from "mygo-runtime";
 import {
+  fetchEncryptedLocalImageBlobURL,
   fetchEncryptedWorkspaceBlobURL,
   getActiveRemoteConnection,
   isRemoteActive,
@@ -276,6 +277,17 @@ export const api = {
       } catch {
         return info;
       }
+    }
+    return info;
+  },
+  localImageInfo: async (cwd: string, src: string): Promise<WorkspaceFileInfo> => {
+    const info = await call<WorkspaceFileInfo>("LocalImageInfo", cwd, src);
+    if (isRemoteActive()) {
+      if (info.size > 16 * 1024 * 1024) {
+        throw new Error("图片超过 16 MB，远程控制模式下暂不支持内联预览");
+      }
+      const blobUrl = await fetchEncryptedLocalImageBlobURL(cwd, src, info.modTime);
+      return { ...info, url: blobUrl };
     }
     return info;
   },

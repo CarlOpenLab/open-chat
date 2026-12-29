@@ -129,6 +129,7 @@ func Handler(api *API, hub *Hub, frontend fs.FS, token string) http.Handler {
 	})
 
 	mux.HandleFunc("GET /api/workspace/file", serveWorkspaceFile)
+	mux.HandleFunc("GET /api/local-image", serveLocalImage)
 	mux.HandleFunc("GET /api/space/artifact/{space}/{session}/{artifact}", api.serveSpaceArtifact)
 	// When remote control is disabled, authenticated /api/remote/* requests get 404
 	// instead of falling through to the SPA index.html fallback.
