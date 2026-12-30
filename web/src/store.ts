@@ -155,6 +155,8 @@ export const store = reactive({
    * modal is open in SpaceBotList (shared so SpaceView can trigger it).
    */
   spaceInspectBotId: null as string | null,
+  /** Optional specific runId to highlight/scroll to when opening SpaceBotList inspect dialog. */
+  spaceInspectRunId: null as string | null,
   /** Set by the member panel to have the composer address a new parallel instance of a member. */
   spaceSpawnRequest: null as { sessionId: string; botName: string } | null,
   /** Bot ID currently inspected in the right-side BotWorkspacePanel. */
@@ -1639,6 +1641,7 @@ function resetHostStateForSwitch() {
   store.spaceDialogOpen = false;
   store.spaceDialogEditId = null;
   store.spaceInspectBotId = null;
+  store.spaceInspectRunId = null;
   store.spaceSpawnRequest = null;
   store.botPanelBotId = null;
   store.botPanelPicker = false;
@@ -2938,9 +2941,10 @@ export function openSpaceDialog(editId: string | null = null) {
   store.spaceDialogOpen = true;
 }
 
-/** Takes an instance id (spaceActorId). */
-export function openSpaceBotInspect(actorId: string) {
+/** Takes an instance id (spaceActorId) and optional runId to focus inside the inspect modal. */
+export function openSpaceBotInspect(actorId: string, runId?: string | null) {
   store.spaceInspectBotId = actorId;
+  store.spaceInspectRunId = runId ?? null;
 }
 
 // Loads are serialized per space: dropping a concurrent load used to swallow

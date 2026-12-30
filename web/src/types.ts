@@ -507,6 +507,8 @@ export interface SpaceIndexItem {
   botName?: string;
   workerId?: string;
   instanceName?: string;
+  source?: string;
+  dispatchedBy?: string;
   preview?: string;
   status?: string;
   shard: SpaceShardRef;

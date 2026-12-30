@@ -651,6 +651,8 @@ type SpaceIndexItem struct {
 	BotName              string        `json:"botName,omitempty"`
 	WorkerID             string        `json:"workerId,omitempty"`
 	InstanceName         string        `json:"instanceName,omitempty"`
+	Source               string        `json:"source,omitempty"`
+	DispatchedBy         string        `json:"dispatchedBy,omitempty"`
 	Preview              string        `json:"preview,omitempty"`
 	Status               string        `json:"status,omitempty"`
 	Shard                SpaceShardRef `json:"shard"`

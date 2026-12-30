@@ -66,6 +66,7 @@ import {
   spaceQueuePreviewText,
   spaceQueueSourceLabel,
 } from "../spaceQueue";
+import { mergeSpaceDispatchEntries, partitionSpaceTimeline } from "../spaceVisibility";
 import { spaceMarkdownKey, type SpaceDispatchRunState, type SpaceMentionInfo } from "../theme-keys";
 import { useThinkingPhrase } from "../thinkingPhrases";
 import {
@@ -122,11 +123,11 @@ function loadInitialSpaceLayout(): { mode: SpaceLayoutMode; saved: boolean } {
 function loadInitialSplitRatio(): number {
   try {
     const raw = Number(localStorage.getItem(SPACE_SPLIT_RATIO_KEY));
-    if (Number.isFinite(raw) && raw >= 32 && raw <= 72) return raw;
+    if (Number.isFinite(raw) && raw >= 28 && raw <= 72) return raw;
   } catch {
     /* ignore */
   }
-  return 54;
+  return 46;
 }
 
 const initialLayout = loadInitialSpaceLayout();
@@ -169,8 +170,8 @@ function onBoardSplitPointerDown(e: PointerEvent) {
   const rect = spaceContainerRef.value.getBoundingClientRect();
   const onMove = (ev: PointerEvent) => {
     if (rect.width <= 0) return;
-    const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-    const clamped = Math.min(72, Math.max(32, Math.round(pct * 10) / 10));
+    const pct = ((rect.right - ev.clientX) / rect.width) * 100;
+    const clamped = Math.min(72, Math.max(28, Math.round(pct * 10) / 10));
     boardSplitRatio.value = clamped;
   };
   const onUp = () => {
@@ -235,13 +236,13 @@ const messageVisibility = computed(() =>
     cancelledMessageSeqs: transcriptState.value?.liveCancelledMessageSeqs ?? [],
   }),
 );
-const renderEntries = computed(() => {
+const showSubAgentRuns = ref(false);
+const allEntries = computed(() => {
   const visibility = messageVisibility.value;
   if (!paged.value) {
     return items.value
       .map((item) => ({ item, summary: summaryOf(item) }))
-      .filter((entry) => !isSpaceUserMessageHidden(entry.summary, visibility))
-      .map((entry, index) => ({ ...entry, index }));
+      .filter((entry) => !isSpaceUserMessageHidden(entry.summary, visibility));
   }
   const indexList = transcriptState.value?.index ?? [];
   const byId = new Map(items.value.map((item) => [item.id, item]));
@@ -250,8 +251,22 @@ const renderEntries = computed(() => {
       const item = byId.get(summary.itemId);
       return { item, summary };
     })
-    .filter((entry) => !isSpaceUserMessageHidden(entry.summary, visibility))
-    .map((entry, index) => ({ ...entry, index }));
+    .filter((entry) => !isSpaceUserMessageHidden(entry.summary, visibility));
+});
+const timelinePartition = computed(() =>
+  partitionSpaceTimeline(allEntries.value, space.value, { showSubAgentRuns: showSubAgentRuns.value }),
+);
+const renderEntries = computed(() =>
+  timelinePartition.value.visibleEntries.map((entry, index) => ({ ...entry, index })),
+);
+const attachedDispatchesByRunId = computed(() => timelinePartition.value.attachedDispatchesByRunId);
+const hiddenSubAgentCount = computed(() => timelinePartition.value.hiddenRunIds.size);
+const indexById = computed(() => {
+  const map = new Map<string, SpaceIndexItem>();
+  for (const entry of allEntries.value) {
+    map.set(entry.item?.id ?? entry.summary.itemId, entry.summary);
+  }
+  return map;
 });
 const loadingHistory = computed(() => Boolean(store.spaceLoading[space.value.id]) && renderEntries.value.length === 0);
 function summaryOf(item: SpaceItem): SpaceIndexItem {
@@ -263,13 +278,16 @@ function summaryOf(item: SpaceItem): SpaceIndexItem {
     seqStart: item.kind === "user" && item.seq !== undefined ? item.seq : t,
     seqEnd: item.kind === "user" && item.seq !== undefined ? item.seq : t,
     t,
-    updatedAt: 0,
+    updatedAt: item.kind === "bot_run" && item.end?.durationMs ? t + item.end.durationMs : 0,
     ...(item.kind === "bot_run"
       ? {
           botId: item.botId,
           botName: item.botName,
           workerId: item.workerId,
           instanceName: item.instanceName,
+          ...(item.source ? { source: item.source } : {}),
+          ...(item.dispatchedBy ? { dispatchedBy: item.dispatchedBy } : {}),
+          ...(item.end ? { status: item.end.stopReason } : { status: "running" }),
           ...(item.triggerMessageId ? { triggerMessageId: item.triggerMessageId } : {}),
         }
       : {}),
@@ -1905,7 +1923,11 @@ function pendingDispatchNamesOf(run: Extract<SpaceItem, { kind: "bot_run" }>): s
 }
 
 function hasRunVisibleOutput(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean {
-  return renderBlocksOf(run).length > 0 || pendingDispatchNamesOf(run) !== null;
+  return (
+    renderBlocksOf(run).length > 0 ||
+    pendingDispatchNamesOf(run) !== null ||
+    attachedDispatchesFor(run.id).length > 0
+  );
 }
 
 const anyRunWaiting = computed(() =>
@@ -1931,14 +1953,49 @@ function botActionItems(run: Extract<SpaceItem, { kind: "bot_run" }>): ActionIte
 function dispatchRunState(runId?: string): SpaceDispatchRunState | undefined {
   if (!runId) return undefined;
   const run = botRunById.value.get(runId);
-  if (!run) return "pending";
-  if (!run.end) return "running";
-  return run.end.stopReason === "end_turn" ? "done" : "failed";
+  if (run) {
+    if (!run.end) return "running";
+    return run.end.stopReason === "end_turn" ? "done" : "failed";
+  }
+  const summary = indexById.value.get(runId);
+  if (!summary) return "pending";
+  if (!summary.status || summary.status === "running") return "running";
+  return summary.status === "end_turn" || summary.status === "completed" ? "done" : "failed";
 }
 
 function dispatchRunDuration(runId?: string): string {
   const run = dispatchWorkerRun(runId);
-  return run ? runDurationText(run) : "";
+  if (run) return runDurationText(run);
+  const summary = runId ? indexById.value.get(runId) : undefined;
+  if (!summary || !summary.status || summary.status === "running") return "";
+  const ms = summary.updatedAt - summary.t;
+  if (!ms || ms < 1000) return "";
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+function attachedDispatchesFor(runId: string): SpaceDispatchEntry[] {
+  return attachedDispatchesByRunId.value.get(runId) ?? [];
+}
+
+function hasInlineDispatchBlock(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean {
+  return renderBlocksOf(run).some((b) => b.kind === "dispatch");
+}
+
+function dispatchEntriesForBlock(
+  run: Extract<SpaceItem, { kind: "bot_run" }>,
+  block: Extract<SpaceRenderBlock, { kind: "dispatch" }>,
+): SpaceDispatchEntry[] {
+  const blocks = renderBlocksOf(run);
+  let lastDispatchId: string | null = null;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (blocks[i].kind === "dispatch") {
+      lastDispatchId = blocks[i].id;
+      break;
+    }
+  }
+  if (block.id !== lastDispatchId) return block.dispatches;
+  return mergeSpaceDispatchEntries(block.dispatches, attachedDispatchesFor(run.id));
 }
 
 // Stable MarkedConfig for Space prose @mentions (rebuilt only when roster names change).
@@ -2003,12 +2060,12 @@ provide(spaceMarkdownKey, {
     };
   },
   onSelectMention(info: SpaceMentionInfo) {
-    if (info.replyRunId) {
+    if (info.replyRunId && entryById.value.has(info.replyRunId)) {
       scrollToItemStart(info.replyRunId, true, true);
       return;
     }
     if (info.botId) {
-      openSpaceBotInspect(info.botId);
+      openSpaceBotInspect(info.botId, info.replyRunId);
     }
   },
 });
@@ -2254,6 +2311,15 @@ const moreMenu = computed(() => ({
       icon: h(SettingOutlined),
     },
     {
+      key: "toggle-sub-runs",
+      label: showSubAgentRuns.value
+        ? "仅看主控对话（隐藏子任务）"
+        : hiddenSubAgentCount.value > 0
+          ? `显示子任务流水（${hiddenSubAgentCount.value}）`
+          : "显示子任务流水",
+      icon: h(Icon, { icon: showSubAgentRuns.value ? "lucide:eye-off" : "lucide:layers", width: 13, height: 13 }),
+    },
+    {
       key: "diagnostics",
       label: "复制诊断信息",
       icon: h(WarningOutlined),
@@ -2278,6 +2344,7 @@ const moreMenu = computed(() => ({
   ],
   onClick: ({ key }: { key: string }) => {
     if (key === "settings") openSpaceDialog(space.value.id);
+    if (key === "toggle-sub-runs") showSubAgentRuns.value = !showSubAgentRuns.value;
     if (key === "diagnostics") void copyDiagnostics();
     if (key === "pin") void pinSpace(space.value.id, !space.value.pinned);
     if (key === "archive") {
@@ -2433,13 +2500,43 @@ async function confirmDelete() {
           </div>
         </div>
 
-        <!-- Right Controls: First-class Board/Split/Chat Switcher + Workspace Panel Toggle + More -->
+        <!-- Right Controls: Chat/Split/Board Switcher + Workspace Panel Toggle + More -->
         <div class="flex items-center gap-[4px] flex-none no-drag">
           <div
             class="inline-flex items-center p-[2px] rounded-[8px] bg-surface-2 border border-solid border-line mr-1"
             role="tablist"
             aria-label="协作空间视图切换"
           >
+            <Tooltip title="纯群聊过程流" :mouse-enter-delay="0.35">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="effectiveSpaceLayout === 'chat'"
+                class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border-0 text-[11.5px] fw-540 cursor-pointer transition-all"
+                :class="effectiveSpaceLayout === 'chat' ? 'bg-surface-strong text-ink shadow-card' : 'bg-transparent text-ink-3 hover:text-ink-2'"
+                @click="setSpaceLayoutMode('chat')"
+              >
+                <Icon icon="lucide:message-square" :width="12" :height="12" />
+                <span>群聊</span>
+                <span
+                  v-if="pendingPerms.length + pendingDispatchTotal > 0"
+                  class="w-[6px] h-[6px] rounded-full bg-warn"
+                />
+              </button>
+            </Tooltip>
+            <Tooltip v-if="canSplitLayout" title="分屏视图（左侧群聊 · 右侧任务板）" :mouse-enter-delay="0.35">
+              <button
+                type="button"
+                role="tab"
+                :aria-selected="effectiveSpaceLayout === 'split'"
+                class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border-0 text-[11.5px] fw-540 cursor-pointer transition-all"
+                :class="effectiveSpaceLayout === 'split' ? 'bg-surface-strong text-ink shadow-card' : 'bg-transparent text-ink-3 hover:text-ink-2'"
+                @click="setSpaceLayoutMode('split')"
+              >
+                <Icon icon="lucide:columns-2" :width="12" :height="12" />
+                <span>分屏</span>
+              </button>
+            </Tooltip>
             <Tooltip title="任务板视图（BOARD.md 一等工作台）" :mouse-enter-delay="0.35">
               <button
                 type="button"
@@ -2457,36 +2554,6 @@ async function confirmDelete() {
                 >
                   {{ boardSummary.needsHuman }}
                 </span>
-              </button>
-            </Tooltip>
-            <Tooltip v-if="canSplitLayout" title="分屏视图（左侧任务板 · 右侧群聊）" :mouse-enter-delay="0.35">
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="effectiveSpaceLayout === 'split'"
-                class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border-0 text-[11.5px] fw-540 cursor-pointer transition-all"
-                :class="effectiveSpaceLayout === 'split' ? 'bg-surface-strong text-ink shadow-card' : 'bg-transparent text-ink-3 hover:text-ink-2'"
-                @click="setSpaceLayoutMode('split')"
-              >
-                <Icon icon="lucide:columns-2" :width="12" :height="12" />
-                <span>分屏</span>
-              </button>
-            </Tooltip>
-            <Tooltip title="纯群聊过程流" :mouse-enter-delay="0.35">
-              <button
-                type="button"
-                role="tab"
-                :aria-selected="effectiveSpaceLayout === 'chat'"
-                class="inline-flex items-center gap-1 h-[22px] px-2 rounded-[6px] border-0 text-[11.5px] fw-540 cursor-pointer transition-all"
-                :class="effectiveSpaceLayout === 'chat' ? 'bg-surface-strong text-ink shadow-card' : 'bg-transparent text-ink-3 hover:text-ink-2'"
-                @click="setSpaceLayoutMode('chat')"
-              >
-                <Icon icon="lucide:message-square" :width="12" :height="12" />
-                <span>群聊</span>
-                <span
-                  v-if="pendingPerms.length + pendingDispatchTotal > 0"
-                  class="w-[6px] h-[6px] rounded-full bg-warn"
-                />
               </button>
             </Tooltip>
           </div>
@@ -2619,44 +2686,9 @@ async function confirmDelete() {
         </button>
       </div>
 
-      <!-- Main Body: First-Class Session Board + Secondary Group Chat -->
+      <!-- Main Body: Group Chat (Left) + Session Board (Right) -->
       <div ref="spaceContainerRef" class="flex-1 min-h-0 min-w-0 flex relative overflow-hidden">
-        <!-- First-Class Session Board Pane (BOARD.md) -->
-        <div
-          v-if="boardPaneMounted"
-          class="min-h-0 min-w-0 flex flex-col"
-          :class="[
-            !showBoardPane ? 'xc-stage-pane is-hidden' : showChatPane ? 'flex-none' : 'flex-1',
-          ]"
-          :style="showBoardPane && showChatPane ? { width: `${boardSplitRatio}%` } : undefined"
-          :aria-hidden="!showBoardPane ? 'true' : undefined"
-          :inert="!showBoardPane"
-        >
-          <SpaceBoardPanel
-            :space-id="space.id"
-            :session-id="sessionId"
-            :board="sessionBoard"
-            :members="membersLive"
-            :bot-avatar-of="botAvatarOf"
-            :on-sync-to-chat="onBoardSyncToChat"
-            @open-chat="setSpaceLayoutMode(canSplitLayout ? 'split' : 'chat')"
-          />
-        </div>
-
-        <!-- Resizable Split Divider -->
-        <div
-          v-if="showBoardPane && showChatPane"
-          class="w-[5px] -mx-[2px] flex-none relative z-10 cursor-col-resize group/split select-none"
-          title="拖拽调整任务板与群聊宽度"
-          @pointerdown="onBoardSplitPointerDown"
-        >
-          <div
-            class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[1px] transition-all"
-            :class="draggingBoardSplit ? 'w-[2px] bg-ink/45' : 'bg-line group-hover/split:w-[2px] group-hover/split:bg-ink/30'"
-          />
-        </div>
-
-        <!-- Secondary Group Chat Pane (Feed + Composer) -->
+        <!-- Group Chat Pane (Feed + Composer) -->
         <div
           v-if="chatPaneMounted"
           class="min-h-0 min-w-0 relative flex flex-col"
@@ -3085,16 +3117,17 @@ async function confirmDelete() {
                           <span class="flex-none text-[10.5px] fw-600 text-warn">等待下方确认</span>
                         </div>
 
-                        <!-- Feishu-style Lightweight Collaboration Reply Bar -->
+                        <!-- Sub-agent status buttons under Leader / parent message -->
                         <SpaceDispatchBar
                           v-else-if="block.kind === 'dispatch'"
-                          :dispatches="block.dispatches"
+                          :dispatches="dispatchEntriesForBlock(item, block)"
                           :resolve-state="dispatchRunState"
                           :resolve-avatar="botAvatarOf"
                           :resolve-duration="dispatchRunDuration"
-                          :has-reply="(id) => Boolean(dispatchWorkerRun(id) || (id && entryById.has(id)))"
+                          :has-reply="(id) => Boolean(id && entryById.has(id))"
+                          :can-jump="showSubAgentRuns"
                           @jump="(id) => scrollToItemStart(id, true, true)"
-                          @inspect="openSpaceBotInspect"
+                          @inspect="(actorId, runId) => openSpaceBotInspect(actorId, runId)"
                         />
 
                         <div
@@ -3111,6 +3144,19 @@ async function confirmDelete() {
                           {{ block.text }}
                         </div>
                       </template>
+
+                      <!-- Sub-agent status buttons for space_wake handoffs / attached sub-runs without an explicit <dispatch> block -->
+                      <SpaceDispatchBar
+                        v-if="!hasInlineDispatchBlock(item) && attachedDispatchesFor(item.id).length > 0"
+                        :dispatches="attachedDispatchesFor(item.id)"
+                        :resolve-state="dispatchRunState"
+                        :resolve-avatar="botAvatarOf"
+                        :resolve-duration="dispatchRunDuration"
+                        :has-reply="(id) => Boolean(id && entryById.has(id))"
+                        :can-jump="showSubAgentRuns"
+                        @jump="(id) => scrollToItemStart(id, true, true)"
+                        @inspect="(actorId, runId) => openSpaceBotInspect(actorId, runId)"
+                      />
 
                       <!-- Subtle Streaming <dispatch> Notification Cue -->
                       <template
@@ -3713,6 +3759,41 @@ async function confirmDelete() {
 
         </div>
       </div>
+        </div>
+
+        <!-- Resizable Split Divider -->
+        <div
+          v-if="showBoardPane && showChatPane"
+          class="w-[5px] -mx-[2px] flex-none relative z-10 cursor-col-resize group/split select-none"
+          title="拖拽调整群聊与任务板宽度"
+          @pointerdown="onBoardSplitPointerDown"
+        >
+          <div
+            class="absolute inset-y-0 left-1/2 -translate-x-1/2 w-[1px] transition-all"
+            :class="draggingBoardSplit ? 'w-[2px] bg-ink/45' : 'bg-line group-hover/split:w-[2px] group-hover/split:bg-ink/30'"
+          />
+        </div>
+
+        <!-- Session Board Pane (BOARD.md) -->
+        <div
+          v-if="boardPaneMounted"
+          class="min-h-0 min-w-0 flex flex-col"
+          :class="[
+            !showBoardPane ? 'xc-stage-pane is-hidden' : showChatPane ? 'flex-none' : 'flex-1',
+          ]"
+          :style="showBoardPane && showChatPane ? { width: `${boardSplitRatio}%` } : undefined"
+          :aria-hidden="!showBoardPane ? 'true' : undefined"
+          :inert="!showBoardPane"
+        >
+          <SpaceBoardPanel
+            :space-id="space.id"
+            :session-id="sessionId"
+            :board="sessionBoard"
+            :members="membersLive"
+            :bot-avatar-of="botAvatarOf"
+            :on-sync-to-chat="onBoardSyncToChat"
+            @open-chat="setSpaceLayoutMode(canSplitLayout ? 'split' : 'chat')"
+          />
         </div>
       </div>
     </div>

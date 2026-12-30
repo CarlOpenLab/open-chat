@@ -582,6 +582,7 @@ func groupSpaceMigrationEvents(root string, artifacts *spaceArtifactStore, sourc
 				T: spaceEventTime(event), UpdatedAt: spaceEventTime(event),
 				BotID: spaceString(event, "botId"), BotName: spaceString(event, "botName"),
 				WorkerID: spaceString(event, "workerId"), InstanceName: spaceString(event, "instanceName"),
+				Source: spaceString(event, "source"), DispatchedBy: spaceString(event, "dispatchedBy"),
 				Status: "running",
 				Shard:  SpaceShardRef{Encoding: "jsonl", SchemaVersion: spaceV2SchemaVersion},
 			}, events: []Event{}})
@@ -715,6 +716,12 @@ func updateSpaceMigrationItem(item *SpaceIndexItem, event Event, manifest *Space
 		item.Status = spaceString(event, "stopReason")
 		removeSpaceMigrationOpenRun(manifest, item.ItemID)
 	case "bot_run_start":
+		if source := spaceString(event, "source"); source != "" {
+			item.Source = source
+		}
+		if dispatchedBy := spaceString(event, "dispatchedBy"); dispatchedBy != "" {
+			item.DispatchedBy = dispatchedBy
+		}
 		upsertSpaceMigrationOpenRun(manifest, SpaceOpenRun{
 			RunID: item.ItemID, BotID: item.BotID, BotName: item.BotName, ItemID: item.ItemID,
 			WorkerID: item.WorkerID, InstanceName: item.InstanceName,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@iconify/vue";
 import { computed } from "vue";
 import type { SpaceDispatchRunState } from "../theme-keys";
 import { spaceActorLabel } from "../spaceInstances";
@@ -12,12 +13,15 @@ const props = defineProps<{
   resolveState: (runId?: string) => SpaceDispatchRunState | undefined;
   resolveAvatar: (botId: string) => string;
   resolveDuration?: (runId?: string) => string;
+  /** True only when the target run is currently rendered in the main timeline. */
   hasReply: (runId?: string) => boolean;
+  /** When false, clicking always opens the sub-agent inspect modal instead of jumping in main stream. */
+  canJump?: boolean;
 }>();
 
 const emit = defineEmits<{
   jump: [runId: string];
-  inspect: [actorId: string];
+  inspect: [actorId: string, runId?: string];
 }>();
 
 const nameOf = (entry: SpaceDispatchEntry) => spaceActorLabel(entry, activeSpaceNumberedBots.value);
@@ -28,8 +32,9 @@ interface EnrichedDispatch {
   state: SpaceDispatchRunState;
   avatar: string;
   jumpRunId?: string;
-  lead: string;
-  tail: string;
+  name: string;
+  statusText: string;
+  duration: string;
 }
 
 const rows = computed<EnrichedDispatch[]>(() =>
@@ -37,29 +42,31 @@ const rows = computed<EnrichedDispatch[]>(() =>
     const state = props.resolveState(d.runId) ?? "pending";
     const duration = props.resolveDuration?.(d.runId) ?? "";
     const name = nameOf(d);
-    const summary =
+    const statusText =
       state === "done"
-        ? { lead: `${name} 已回复`, tail: duration ? `· ${duration}` : "" }
+        ? "已完成"
         : state === "running"
-          ? { lead: `已通知 ${name}`, tail: "· 处理中…" }
+          ? "运行中"
           : state === "failed"
-            ? { lead: `${name} 执行失败`, tail: "" }
-            : { lead: `已通知 ${name}`, tail: "· 排队中" };
-    const replyReady = props.hasReply(d.runId);
+            ? "执行失败"
+            : "排队中";
+    const replyReady = props.canJump !== false && props.hasReply(d.runId);
     return {
       key: d.runId || `${d.botId}-${idx}`,
       entry: d,
       state,
       avatar: props.resolveAvatar(d.botId),
       jumpRunId: replyReady && d.runId ? d.runId : undefined,
-      ...summary,
+      name,
+      statusText,
+      duration,
     };
   }),
 );
 
 function open(r: EnrichedDispatch) {
   if (r.jumpRunId) emit("jump", r.jumpRunId);
-  else emit("inspect", spaceActorId(r.entry));
+  else emit("inspect", spaceActorId(r.entry), r.entry.runId);
 }
 
 function dotClass(state: SpaceDispatchRunState): string {
@@ -68,19 +75,36 @@ function dotClass(state: SpaceDispatchRunState): string {
   if (state === "failed") return "bg-err";
   return "bg-ink-3/65";
 }
+
+function pillClass(state: SpaceDispatchRunState): string {
+  if (state === "running") {
+    return "border-ok/35 bg-ok-soft/35 hover:bg-ok-soft/55 hover:border-ok/50";
+  }
+  if (state === "failed") {
+    return "border-err/35 bg-err-soft/35 hover:bg-err-soft/55 hover:border-err/50";
+  }
+  return "border-line bg-surface-2/65 hover:bg-hover hover:border-line-strong";
+}
+
+function statusClass(state: SpaceDispatchRunState): string {
+  if (state === "running") return "text-ok";
+  if (state === "failed") return "text-err";
+  return "text-ink-3";
+}
 </script>
 
 <template>
-  <div v-if="rows.length > 0" class="-ml-[6px] mt-2 mb-1 flex items-center gap-x-2 gap-y-1 flex-wrap">
+  <div v-if="rows.length > 0" class="mt-2 mb-1 flex items-center gap-1.5 flex-wrap">
     <button
       v-for="r in rows"
       :key="r.key"
       type="button"
-      class="inline-flex items-center gap-2 max-w-full min-w-0 min-h-[28px] py-[3px] pl-[6px] pr-[9px] rounded-[9px] border border-solid border-transparent bg-transparent text-[12px] leading-[1.4] cursor-pointer transition-colors duration-140 ease-xc hover:bg-hover/70 hover:border-line"
-      :title="r.jumpRunId ? '跳转到回复' : '查看成员执行过程'"
+      class="inline-flex items-center gap-1.5 max-w-full min-w-0 h-[28px] pl-[5px] pr-2 rounded-[9px] border border-solid text-[12px] leading-[1.35] cursor-pointer transition-colors duration-140 ease-xc"
+      :class="pillClass(r.state)"
+      :title="r.jumpRunId ? `跳转到 ${r.name} 的回复` : `点击查看 ${r.name} 执行详情`"
       @click="open(r)"
     >
-      <span class="relative w-[20px] h-[20px] grid place-items-center flex-none">
+      <span class="relative w-[19px] h-[19px] grid place-items-center flex-none">
         <span class="w-[18px] h-[18px] rounded-full overflow-hidden grid place-items-center">
           <BotAvatar :avatar="r.avatar" :name="r.entry.botName" :size="17" :halo="false" />
         </span>
@@ -90,21 +114,13 @@ function dotClass(state: SpaceDispatchRunState): string {
         />
       </span>
 
-      <span class="flex items-center gap-1.5 min-w-0 truncate">
-        <span
-          class="fw-560 flex-none"
-          :class="
-            r.state === 'failed'
-              ? 'text-err'
-              : r.state === 'done'
-                ? 'text-mention'
-                : 'text-ink'
-          "
-        >
-          {{ r.lead }}
-        </span>
-        <span v-if="r.tail" class="text-ink-3 truncate">{{ r.tail }}</span>
+      <span class="flex items-center gap-1 min-w-0 truncate">
+        <span class="fw-560 text-ink flex-none">{{ r.name }}</span>
+        <span class="text-[11.5px] fw-500 flex-none" :class="statusClass(r.state)">{{ r.statusText }}</span>
+        <span v-if="r.duration" class="text-[11px] font-mono text-ink-3 truncate">· {{ r.duration }}</span>
       </span>
+
+      <Icon icon="lucide:chevron-right" :width="12" :height="12" class="text-ink-3/80 flex-none ml-0.5" />
     </button>
   </div>
 </template>

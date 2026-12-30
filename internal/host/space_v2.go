@@ -443,6 +443,8 @@ func (r *spaceSessionRepository) createActiveItemLocked(itemID string, event Eve
 		BotName:      spaceString(event, "botName"),
 		WorkerID:     spaceString(event, "workerId"),
 		InstanceName: spaceString(event, "instanceName"),
+		Source:       spaceString(event, "source"),
+		DispatchedBy: spaceString(event, "dispatchedBy"),
 		Status:       "running",
 		Shard: SpaceShardRef{
 			Encoding:      "jsonl",
@@ -592,6 +594,12 @@ func (r *spaceSessionRepository) updateItemSummaryLocked(active *spaceActiveItem
 	case "permission_resolved":
 		r.removePendingPermissionLocked(spaceString(event, "requestId"))
 	case "bot_run_start":
+		if source := spaceString(event, "source"); source != "" {
+			item.Source = source
+		}
+		if dispatchedBy := spaceString(event, "dispatchedBy"); dispatchedBy != "" {
+			item.DispatchedBy = dispatchedBy
+		}
 		if messageID := spaceString(event, "triggerMessageId"); messageID != "" {
 			item.TriggerMessageID = messageID
 		}

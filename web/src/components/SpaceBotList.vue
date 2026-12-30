@@ -18,11 +18,13 @@ import {
   activeSpaceNumberedBots,
   activeSpaceQueuedTasks,
   activeSpaceTranscript,
+  activeSpaceTranscriptState,
   botById,
   cancelSpaceBot,
   cancelSpaceQueuedTask,
   cancelSpaceSession,
   closeSpaceWorker,
+  ensureSpaceItem,
   interruptSpaceQueuedTask,
   openSpaceDialog,
   probeModels,
@@ -144,6 +146,13 @@ const inspectBotId = computed<string | null>({
   get: () => store.spaceInspectBotId,
   set: (v) => {
     store.spaceInspectBotId = v;
+    if (!v) store.spaceInspectRunId = null;
+  },
+});
+const inspectFocusRunId = computed<string | null>({
+  get: () => store.spaceInspectRunId,
+  set: (v) => {
+    store.spaceInspectRunId = v;
   },
 });
 const inspectScroller = ref<MessageScrollerRef | null>(null);
@@ -161,6 +170,16 @@ const botRuns = computed(() =>
   (activeSpaceTranscript.value?.items ?? []).filter((it): it is BotRunItem => it.kind === "bot_run"),
 );
 
+const indexedBotRuns = computed(() =>
+  (activeSpaceTranscriptState.value?.index ?? []).filter((it) => it.kind === "bot_run"),
+);
+
+const indexedBotRunById = computed(() => {
+  const map = new Map<string, (typeof indexedBotRuns.value)[number]>();
+  for (const it of indexedBotRuns.value) map.set(it.itemId, it);
+  return map;
+});
+
 /** Set while the dialog shows every instance of this member. */
 const inspectAllBotId = computed(() => (inspectBotId.value ? allSpaceInstancesBot(inspectBotId.value) : null));
 
@@ -172,14 +191,18 @@ const inspectMember = computed<SpaceMemberLive | null>(() => {
   if (inspectAllBotId.value) return mainOf(inspectAllBotId.value);
   const live = members.find((m) => spaceActorId(m) === id);
   if (live) return live;
-  // A closed instance has no live row any more, but its runs can still be read.
+  // A closed instance has no live row any more, but its runs (hydrated or indexed) can still be read.
   const run = botRuns.value.find((it) => spaceActorId(it) === id);
-  const main = run && mainOf(run.botId);
-  if (!run || !main) return null;
+  const indexed = !run ? indexedBotRuns.value.find((it) => spaceActorId({ botId: it.botId ?? "", workerId: it.workerId }) === id) : undefined;
+  const targetBotId = run?.botId ?? indexed?.botId ?? "";
+  const main = targetBotId ? mainOf(targetBotId) : null;
+  if ((!run && !indexed) || !main) return null;
   const { botId, botName, agentId, agentName, model, modelValue, thought, thoughtValue } = main;
   return {
     botId, botName, agentId, agentName, model, modelValue, thought, thoughtValue,
-    workerId: run.workerId, instanceName: run.instanceName, isLead: false, status: "idle",
+    workerId: run?.workerId ?? indexed?.workerId,
+    instanceName: run?.instanceName ?? indexed?.instanceName,
+    isLead: false, status: "idle",
   };
 });
 
@@ -417,6 +440,7 @@ function onInspectRailItemSelect(id: string | number) {
 
 function openInspect(m: SpaceMemberLive) {
   if (!canInspect(m)) return;
+  inspectFocusRunId.value = null;
   inspectBotId.value = spaceActorId(m);
   inspectRenderLimit.value = INSPECT_INITIAL_TURNS;
   inspectJumpLockUntil = 0;
@@ -432,7 +456,9 @@ function openInspect(m: SpaceMemberLive) {
 }
 
 function canInspect(m: SpaceMemberLive): boolean {
-  return isBusy(m) || runsOfActor(spaceActorId(m)).length > 0;
+  const actorId = spaceActorId(m);
+  if (isBusy(m) || runsOfActor(actorId).length > 0) return true;
+  return indexedBotRuns.value.some((it) => spaceActorId({ botId: it.botId ?? "", workerId: it.workerId }) === actorId);
 }
 
 function openInspectGroup(g: SpaceInstanceGroup<SpaceMemberLive>) {
@@ -460,21 +486,70 @@ watch(
   },
 );
 
+// Hydrate hidden v2 sub-agent shards on demand when the user opens the inspect modal.
+function hydrateInspectedActorRuns() {
+  const sid = sessionId.value;
+  const sp = space.value;
+  const tr = activeSpaceTranscriptState.value;
+  const id = inspectBotId.value;
+  if (!sid || !sp || !tr || tr.mode !== "v2" || !id) return;
+  const allBotId = inspectAllBotId.value;
+  const loaded = new Set(botRuns.value.map((r) => r.id));
+  const matching = indexedBotRuns.value.filter((it) =>
+    allBotId ? it.botId === allBotId : spaceActorId({ botId: it.botId ?? "", workerId: it.workerId }) === id,
+  );
+  const want = new Set<string>();
+  const focusId = inspectFocusRunId.value;
+  if (focusId && !loaded.has(focusId)) want.add(focusId);
+  const recentSlice = matching.slice(-Math.max(inspectRenderLimit.value, INSPECT_INITIAL_TURNS));
+  for (const it of recentSlice) {
+    if (!loaded.has(it.itemId)) want.add(it.itemId);
+  }
+  for (const itemId of want) {
+    void ensureSpaceItem(sp.id, sid, itemId);
+  }
+}
+
 watch(
-  inspectBotId,
-  (id, prev) => {
-    if (!id || id === prev) return;
-    inspectRenderLimit.value = INSPECT_INITIAL_TURNS;
-    inspectJumpLockUntil = 0;
-    inspectJumpSeq++;
-    inspectFollowing.value = true;
-    void nextTick(() => {
-      inspectScroller.value?.scrollToEnd({ behavior: "auto" });
-      if (inspectScroller.value?.viewportElement) {
-        nudgeWebKitPaint(inspectScroller.value.viewportElement, inspectScroller.value.contentElement);
-      }
-      updateInspectScrollable();
-    });
+  () => [inspectBotId.value, inspectFocusRunId.value, inspectRenderLimit.value, indexedBotRuns.value.length] as const,
+  () => {
+    if (!inspectBotId.value) return;
+    hydrateInspectedActorRuns();
+  },
+  { immediate: true },
+);
+
+watch(
+  () => [inspectBotId.value, inspectFocusRunId.value, inspectTurns.value.length] as const,
+  ([botId, focusRunId]) => {
+    if (!botId || !focusRunId) return;
+    if (!inspectTurns.value.some((t) => t.run.id === focusRunId)) return;
+    const targetId = focusRunId;
+    inspectFocusRunId.value = null;
+    onInspectRailItemSelect(targetId);
+  },
+  { immediate: true },
+);
+
+watch(
+  [inspectBotId, () => store.spaceInspectRunId],
+  ([id, focusRunId], [prevId]) => {
+    if (!id) return;
+    if (id !== prevId) {
+      inspectRenderLimit.value = INSPECT_INITIAL_TURNS;
+      inspectJumpLockUntil = 0;
+      inspectJumpSeq++;
+      inspectFollowing.value = !focusRunId;
+    }
+    if (!focusRunId && id !== prevId) {
+      void nextTick(() => {
+        inspectScroller.value?.scrollToEnd({ behavior: "auto" });
+        if (inspectScroller.value?.viewportElement) {
+          nudgeWebKitPaint(inspectScroller.value.viewportElement, inspectScroller.value.contentElement);
+        }
+        updateInspectScrollable();
+      });
+    }
   },
 );
 
@@ -583,14 +658,25 @@ function inspectDispatchRun(runId?: string): BotRunItem | null {
 function inspectDispatchState(runId?: string): SpaceDispatchRunState | undefined {
   if (!runId) return undefined;
   const run = inspectDispatchRun(runId);
-  if (!run) return "pending";
-  if (!run.end) return "running";
-  return run.end.stopReason === "end_turn" ? "done" : "failed";
+  if (run) {
+    if (!run.end) return "running";
+    return run.end.stopReason === "end_turn" ? "done" : "failed";
+  }
+  const summary = indexedBotRunById.value.get(runId);
+  if (!summary) return "pending";
+  if (!summary.status || summary.status === "running") return "running";
+  return summary.status === "end_turn" || summary.status === "completed" ? "done" : "failed";
 }
 
 function inspectDispatchDuration(runId?: string): string {
   const run = inspectDispatchRun(runId);
-  return run ? runDurationText(run) : "";
+  if (run) return runDurationText(run);
+  const summary = runId ? indexedBotRunById.value.get(runId) : undefined;
+  if (!summary || !summary.status || summary.status === "running") return "";
+  const ms = summary.updatedAt - summary.t;
+  if (!ms || ms < 1000) return "";
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
 const inspectMentionKey = computed(() =>
@@ -1626,7 +1712,7 @@ async function onStopAll() {
                             :resolve-duration="inspectDispatchDuration"
                             :has-reply="(id) => Boolean(inspectDispatchRun(id))"
                             :can-jump="false"
-                            @inspect="(actorId) => (inspectBotId = actorId)"
+                            @inspect="(actorId, runId) => { inspectFocusRunId = runId ?? null; inspectBotId = actorId; }"
                           />
                           <div
                             v-else-if="block.kind === 'notice'"

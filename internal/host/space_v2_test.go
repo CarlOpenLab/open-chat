@@ -1018,3 +1018,33 @@ func TestSpaceV2LateEventStampsEventIDForLivePush(t *testing.T) {
 		t.Fatalf("pushed eventId %q != persisted eventId %q", pushedID, persistedID)
 	}
 }
+
+func TestSpaceV2IndexPersistsRunSource(t *testing.T) {
+	h, api := newTestSpaceHost(t)
+	sp, err := api.CreateSpace(SpaceInput{Name: "来源索引", LeadBotID: "bot-lead", MemberBotIDs: []string{"bot-lead"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runKey := spaceRunKey(sp.ID, sp.ActiveSessionID)
+	if _, err := h.spaces.append(runKey,
+		Event{"type": "bot_run_start", "runId": "lead-1", "botId": "bot-lead", "botName": "Lead", "source": "lead"},
+		Event{"type": "bot_run_end", "runId": "lead-1", "stopReason": "end_turn"},
+		Event{"type": "bot_run_start", "runId": "dev-1", "botId": "bot-dev", "botName": "Dev", "source": "dispatch", "dispatchedBy": "Lead"},
+		Event{"type": "bot_run_end", "runId": "dev-1", "stopReason": "end_turn"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := api.OpenSpace(sp.ID, sp.ActiveSessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail.IndexPage == nil || len(detail.IndexPage.Items) != 2 {
+		t.Fatalf("expected 2 index items, got %+v", detail.IndexPage)
+	}
+	if detail.IndexPage.Items[0].Source != "lead" {
+		t.Fatalf("lead item source = %q, want lead", detail.IndexPage.Items[0].Source)
+	}
+	if detail.IndexPage.Items[1].Source != "dispatch" || detail.IndexPage.Items[1].DispatchedBy != "Lead" {
+		t.Fatalf("dev item provenance = (%q, %q), want (dispatch, Lead)", detail.IndexPage.Items[1].Source, detail.IndexPage.Items[1].DispatchedBy)
+	}
+}
