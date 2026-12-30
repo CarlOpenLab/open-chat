@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.10
+
+### English
+
+- **Collaboration Space sub-agent folding & left-chat / right-board split**: persisted `source` and `dispatchedBy` provenance on `SpaceIndexItem` so internally dispatched or handed-off sub-agent runs fold cleanly into status pills beneath the parent Leader turn (clicking any item opens the member inspect dialog scrolled to that `runId`, with a menu toggle to expand full sub-agent streams); swapped split-screen layout to put Group Chat on the left and the `BOARD.md` Task Board on the right with right-anchored drag resizing and matching `Chat | Split | Board` topbar controls.
+- **View switching & long-transcript performance**: kept active stage views, up to 4 recent `ChatView` panes, and split panes alive via `content-visibility: hidden` + `inert` to avoid DOM/ProseMirror teardown; switched static `BotAvatar` rendering to shared poster caching with on-demand WebGL; eliminated forced reflows in `SpaceTranscriptScroller` and `SpaceCollapsibleText`, added `WeakMap`/rAF batching and lazy `CodeBlock` / `ToolTrace` / `Trajectory` work, deduplicated `openSpace` summary reads, and cached short-TTL `gitInfo` / `listSkills` / `workspaceTree` lookups.
+- **Runtime Overview stop button polish**: extracted a reusable `StopIcon` component (solid circle with centered rounded-square cutout), unified flex center alignment across space session, member, and single-chat stop buttons, and added matching `aria-label` attributes for accessibility.
+- **Dependency updates**: bumped frontend dependencies (`antdv-next` 1.9.0, `vite` 8.4.6, etc.) and Go crypto/compression dependencies.
+
+### 简体中文
+
+- **协作空间子任务折叠与左会话右任务板分屏**：在 `SpaceIndexItem` 持久化 `source` / `dispatchedBy` 来源信息，默认将超管内部派发与转交的子任务流水折叠进父回合状态条（点击可直达成员检查弹窗并定位对应 `runId`，仍可随时切换展开完整子任务流水）；将分屏视图调整为左侧群聊会话、右侧 `BOARD.md` 任务板，同步更新顶栏「群聊 | 分屏 | 任务板」顺序与右侧宽度拖拽计算。
+- **页面切换与长会话渲染性能优化**：主舞台、最近 4 个 `ChatView` 与分屏面板通过 `content-visibility: hidden` + `inert` 保活以消除重复销毁重建；静态 `BotAvatar` 改用共享海报缓存按需挂载 WebGL；消除 `SpaceTranscriptScroller` / `SpaceCollapsibleText` 强制回流并增加 `WeakMap` 派生缓存、`CodeBlock` 邻近高亮、`ToolTrace` 与 `Trajectory` 懒构建、`openSpace` 去重读盘及工作区短 TTL 缓存。
+- **运行总览停止按钮样式与无障碍优化**：抽取可复用 `StopIcon` 组件（实心圆包居中圆角方孔），统一分组头、成员行与单会话行停止按钮的 flex 居中布局，并补齐对应的 `aria-label`。
+- **依赖升级**：升级前端依赖（`antdv-next` 1.9.0、`vite` 8.4.6 等）及 Go 加密与压缩相关依赖。
+
 ## 0.1.9
 
 ### English
