@@ -49,6 +49,7 @@ import type {
 import { focusTerminalTabByTermId, folderLabelFor, openSingletonTab } from "../workspaceTabs";
 import BotAvatar from "./BotAvatar.vue";
 import ProviderIcon from "./ProviderIcon.vue";
+import StopIcon from "./StopIcon.vue";
 
 addCollection(rawLucide as unknown as IconifyJSON);
 
@@ -1088,11 +1089,12 @@ const lastCapturedLabel = computed(() => {
               <Tooltip v-if="card.busyCount > 0" title="停止整个会话" :mouse-enter-delay="0.35">
                 <button
                   type="button"
-                  class="w-[22px] h-[22px] inline-grid place-items-center border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
+                  aria-label="停止整个会话"
+                  class="w-[22px] h-[22px] inline-flex items-center justify-center flex-none border-0 p-0 rounded-[6px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
                   :disabled="Boolean(busyKeys[`stop:spall:${card.sessionId}`])"
                   @click="stopSpaceAll(card.space.id, card.sessionId)"
                 >
-                  <Icon icon="lucide:square" :width="11" :height="11" />
+                  <StopIcon :size="14" />
                 </button>
               </Tooltip>
             </div>
@@ -1136,10 +1138,11 @@ const lastCapturedLabel = computed(() => {
                 >
                   <button
                     type="button"
-                    class="w-[20px] h-[20px] inline-grid place-items-center border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
+                    aria-label="停止该成员"
+                    class="w-[20px] h-[20px] inline-flex items-center justify-center flex-none border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
                     @click="stopSpaceWorker(card.space.id, card.sessionId, spaceActorId(w.member))"
                   >
-                    <Icon icon="lucide:square" :width="10" :height="10" />
+                    <StopIcon :size="13" />
                   </button>
                 </Tooltip>
               </div>
@@ -1204,11 +1207,12 @@ const lastCapturedLabel = computed(() => {
               >
                 <button
                   type="button"
-                  class="w-[20px] h-[20px] inline-grid place-items-center border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
+                  aria-label="停止当前回合"
+                  class="w-[20px] h-[20px] inline-flex items-center justify-center flex-none border-0 p-0 rounded-[5px] bg-transparent text-ink-3 cursor-pointer hover:bg-err-soft hover:text-err"
                   :disabled="Boolean(busyKeys[`stop:chat:${row.meta.id}`])"
                   @click="stopChat(row.meta.id)"
                 >
-                  <Icon icon="lucide:square" :width="10" :height="10" />
+                  <StopIcon :size="13" />
                 </button>
               </Tooltip>
             </div>
