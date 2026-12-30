@@ -9,6 +9,8 @@ import type { Space } from "../types";
 import SpaceAvatarStack, { type SpaceStackAvatar } from "./SpaceAvatarStack.vue";
 import WindowControls from "./WindowControls.vue";
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
+
 const spaces = computed(() => sortedSpaces.value.filter((s) => !s.archived));
 const hasBots = computed(() => (store.settings?.bots?.length ?? 0) > 0);
 
@@ -117,7 +119,7 @@ async function enterSpace(spaceId: string) {
             :avatars="heroAvatars"
             :size="68"
             state="happy"
-            animated
+            :animated="props.active"
             interactive
             class="cursor-pointer shadow-card transition-all duration-160 ease-xc hover:scale-[1.04] hover:border-line-strong"
             @click="openSpaceDialog(null)"

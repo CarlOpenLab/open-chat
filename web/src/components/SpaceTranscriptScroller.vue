@@ -52,9 +52,12 @@ const heights = ref<Record<string, number>>(restoredHeights?.heights ?? {});
 const restoredWidth = restoredHeights?.width ?? 0;
 let cachedWidth = restoredWidth;
 watch(
-  heights,
-  (next) => storeCachedHeights(props.cacheKey, cachedWidth, next),
-  { flush: "sync" },
+  () => props.cacheKey,
+  (nextKey, prevKey) => {
+    if (prevKey && prevKey !== nextKey) {
+      storeCachedHeights(prevKey, cachedWidth, heights.value);
+    }
+  },
 );
 const nodes = new Map<string, HTMLElement>();
 let observer: ResizeObserver | null = null;
@@ -158,6 +161,13 @@ function verifyWindowCoversViewport() {
   scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, vp.scrollTop);
 }
 
+function hasUnmeasuredNode(): boolean {
+  for (const id of nodes.keys()) {
+    if (heights.value[id] === undefined) return true;
+  }
+  return false;
+}
+
 function flushScroll() {
   scrollRaf = 0;
   if (unmounted) return;
@@ -167,8 +177,12 @@ function flushScroll() {
     scrollRaf = requestAnimationFrame(flushScroll);
     return;
   }
-  const shouldAnchor = !activeJumpId && Math.abs(vp.scrollTop - effectiveScrollTop.value) <= viewportHeight.value;
-  syncMountedHeights(shouldAnchor);
+  // ResizeObserver already tracks measured rows; avoid forced getBoundingClientRect()
+  // across every mounted bubble on every scroll frame unless an unmeasured row entered.
+  if (hasUnmeasuredNode()) {
+    const shouldAnchor = !activeJumpId && Math.abs(vp.scrollTop - effectiveScrollTop.value) <= viewportHeight.value;
+    syncMountedHeights(shouldAnchor);
+  }
   scrollTop.value = clampVirtualScrollTop(totalHeight.value, viewportHeight.value, vp.scrollTop);
   if (!activeJumpId) emit("update:follow", atBottom());
   emit("scroll", vp);

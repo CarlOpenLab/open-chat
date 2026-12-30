@@ -857,9 +857,33 @@ function onFolderPointerDown(e: PointerEvent, key: string, idx: number) {
 
 onBeforeUnmount(cleanupFolderDrag);
 
+const mountedProjectFolders = ref<Set<string>>(new Set());
+
 function isProjectFolderExpanded(groupKey: string): boolean {
   return projectHasChats(groupKey) && !collapsedProjects.value.has(groupKey);
 }
+
+function isProjectFolderMounted(groupKey: string): boolean {
+  return isProjectFolderExpanded(groupKey) || mountedProjectFolders.value.has(groupKey);
+}
+
+watch(
+  expandedProjectKeys,
+  (keys) => {
+    let changed = false;
+    for (const k of keys) {
+      if (!mountedProjectFolders.value.has(k)) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return;
+    const next = new Set(mountedProjectFolders.value);
+    for (const k of keys) next.add(k);
+    mountedProjectFolders.value = next;
+  },
+  { immediate: true },
+);
 
 function onProjectFolderClick(groupKey: string) {
   if (suppressFolderClick) return;
@@ -1203,55 +1227,66 @@ const recentStickyStyle = computed(() => ({
 function refreshStuckHeads() {
   const chatScroller = chatScrollEl.value;
   if (chatScroller) {
-    const scrollerTop = chatScroller.getBoundingClientRect().top;
     const stickyEls = Array.from(
       chatScroller.querySelectorAll<HTMLElement>(":scope > .xc-sec-head.is-sticky, :scope > .xc-folder-sticky-row"),
     );
-    const stuckEls: HTMLElement[] = [];
-    for (const el of stickyEls) {
-      const stickyTop = parseFloat(getComputedStyle(el).top) || 0;
-      const stuck = chatScroller.scrollTop > 0 && el.getBoundingClientRect().top - scrollerTop <= stickyTop + 0.5;
+    const scrolled = chatScroller.scrollTop > 0;
+    // Phase 1 (DOM reads only): batch geometry measurements to avoid forced synchronous layouts.
+    const scrollerTop = scrolled ? chatScroller.getBoundingClientRect().top : 0;
+    const measurements = stickyEls.map((el) => {
+      if (!scrolled) return { el, stuck: false, bottom: 0 };
+      const stickyTop = parseFloat(el.style.top) || parseFloat(getComputedStyle(el).top) || 0;
+      const rect = el.getBoundingClientRect();
+      return {
+        el,
+        stuck: rect.top - scrollerTop <= stickyTop + 0.5,
+        bottom: rect.bottom,
+      };
+    });
+    const stuckItems = measurements.filter((m) => m.stuck);
+    const stackBottom = stuckItems.length
+      ? Math.max(0, Math.round(stuckItems[stuckItems.length - 1].bottom - scrollerTop))
+      : 0;
+    // Phase 2 (DOM writes only).
+    for (const { el, stuck } of measurements) {
       el.classList.toggle("is-stuck", stuck);
       el.classList.remove("is-stuck-last", "is-stuck-has-next");
-      if (stuck) stuckEls.push(el);
     }
-    let stackBottom = 0;
-    for (let i = 0; i < stuckEls.length; i++) {
-      const el = stuckEls[i];
-      if (i === stuckEls.length - 1) {
-        el.classList.add("is-stuck-last");
-        stackBottom = Math.max(0, Math.round(el.getBoundingClientRect().bottom - scrollerTop));
-      } else {
-        el.classList.add("is-stuck-has-next");
-      }
+    for (let i = 0; i < stuckItems.length; i++) {
+      stuckItems[i].el.classList.add(i === stuckItems.length - 1 ? "is-stuck-last" : "is-stuck-has-next");
     }
     chatScroller.style.setProperty("--sticky-stack-h", `${stackBottom}px`);
   }
 
   // Bot and Space panels pin each group head within its own group container.
-  const isStuck = (el: HTMLElement) => {
-    const box = el.parentElement;
-    if (!box) return false;
-    const style = getComputedStyle(box);
-    const restTop =
-      box.getBoundingClientRect().top +
-      (parseFloat(style.borderTopWidth) || 0) +
-      (parseFloat(style.paddingTop) || 0);
-    return el.getBoundingClientRect().top > restTop + 0.5;
-  };
+  // Batch all geometry reads before mutating classes to avoid layout thrashing.
+  const pendingWrites: Array<{ el: HTMLElement; stuck: boolean }> = [];
   for (const scroller of [botScrollEl.value, spaceScrollEl.value]) {
     if (!scroller) continue;
-    for (const head of scroller.querySelectorAll<HTMLElement>(".xc-sec-head.is-sticky")) {
-      head.classList.toggle("is-stuck", isStuck(head));
+    const targets = scroller.querySelectorAll<HTMLElement>(
+      ".xc-sec-head.is-sticky, .xc-convs.is-sticky-bots .antd-conversations-group-title, .xc-space-head",
+    );
+    const scrolled = scroller.scrollTop > 0;
+    if (!scrolled) {
+      for (const el of targets) pendingWrites.push({ el, stuck: false });
+      continue;
     }
-    for (const title of scroller.querySelectorAll<HTMLElement>(
-      ".xc-convs.is-sticky-bots .antd-conversations-group-title",
-    )) {
-      title.classList.toggle("is-stuck", isStuck(title));
+    for (const el of targets) {
+      const box = el.parentElement;
+      if (!box) {
+        pendingWrites.push({ el, stuck: false });
+        continue;
+      }
+      const style = getComputedStyle(box);
+      const restTop =
+        box.getBoundingClientRect().top +
+        (parseFloat(style.borderTopWidth) || 0) +
+        (parseFloat(style.paddingTop) || 0);
+      pendingWrites.push({ el, stuck: el.getBoundingClientRect().top > restTop + 0.5 });
     }
-    for (const head of scroller.querySelectorAll<HTMLElement>(".xc-space-head")) {
-      head.classList.toggle("is-stuck", isStuck(head));
-    }
+  }
+  for (const { el, stuck } of pendingWrites) {
+    el.classList.toggle("is-stuck", stuck);
   }
 }
 
@@ -2686,6 +2721,12 @@ const commandMenuOpen = computed({
     store.commandMenuOpen = open;
   },
 });
+const commandMenuMounted = ref(store.commandMenuOpen);
+watch(commandMenuOpen, (open) => {
+  if (open) commandMenuMounted.value = true;
+});
+const EMPTY_COMMAND_ITEMS: CommandMenuItem[] = [];
+const EMPTY_COMMAND_SUGGESTIONS: string[] = [];
 const modKey = (key: string) => (isMac.value ? `⌘${key}` : `Ctrl+${key}`);
 
 const commandSessions = computed<CommandMenuItem[]>(() => {
@@ -3073,7 +3114,7 @@ watch(
                 </div>
 
                 <div
-                  v-if="projectHasChats(groupKey)"
+                  v-if="projectHasChats(groupKey) && isProjectFolderMounted(groupKey)"
                   class="xc-collapse xc-folder-body"
                   :class="{
                     'is-open': isProjectFolderExpanded(groupKey),
@@ -4023,11 +4064,12 @@ watch(
     </Teleport>
 
     <CommandMenu
+      v-if="commandMenuMounted"
       v-model:open="commandMenuOpen"
       v-model:tab="commandTab"
-      :items="commandItems"
+      :items="commandMenuOpen ? commandItems : EMPTY_COMMAND_ITEMS"
       :tabs="COMMAND_TABS"
-      :suggestions="commandSuggestions"
+      :suggestions="commandMenuOpen ? commandSuggestions : EMPTY_COMMAND_SUGGESTIONS"
     />
   </aside>
 </template>

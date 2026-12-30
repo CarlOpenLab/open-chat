@@ -19,6 +19,8 @@ import type { Block, ChatModelPref, WorktreeInfo } from "../types";
 import Composer from "./Composer.vue";
 import ProjectDialog from "./ProjectDialog.vue";
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
+
 const selected = ref<string>("");
 const explicitModel = ref<ChatModelPref | null>(null);
 const chosenModel = computed(() => resolveChatModel(selected.value, explicitModel.value));
@@ -99,17 +101,29 @@ watch(
   },
 );
 
-onMounted(() => {
-  void refreshAgents();
+function applyPreferredAgent() {
   const preferred = store.preferredAgentId || store.settings?.defaultAgent || "";
   if (store.preferredAgentId) store.preferredAgentId = "";
   const available = store.agents.filter((a) => a.available && !a.disabled);
   selected.value = available.find((a) => a.id === preferred)?.id ?? available[0]?.id ?? store.agents[0]?.id ?? "";
+}
+
+onMounted(() => {
+  void refreshAgents();
+  applyPreferredAgent();
   const currentCwd = isInternalScratchDir(store.currentCwd) ? "" : store.currentCwd;
   cwd.value = store.cwdInitialized
     ? currentCwd
     : currentCwd || defaultRecentDir();
 });
+
+watch(
+  () => props.active,
+  (active) => {
+    if (!active) return;
+    if (store.preferredAgentId) applyPreferredAgent();
+  },
+);
 
 async function loadExistingWorktrees() {
   const dir = cwd.value;
@@ -337,6 +351,7 @@ const noAgent = computed(() => agents.value.length === 0);
         v-model:value="draft"
         v-model:agent-id="selected"
         v-model:cwd="cwd"
+        :active="props.active"
         :worktree-mode="worktreeEnabled"
         :live="emptyLive"
         :agent-name="current?.name ?? '选择供应商'"

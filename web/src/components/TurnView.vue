@@ -24,6 +24,7 @@ import TurnDiffCard from "./TurnDiffCard.vue";
 const props = defineProps<{
   turn: Turn;
   conversationId: string;
+  cwd?: string;
   agentId?: string;
   agentName?: string;
   botName?: string;
@@ -34,6 +35,8 @@ const props = defineProps<{
   canRetry: boolean;
   canFork?: boolean;
 }>();
+
+const resolvedCwd = computed(() => props.cwd ?? activeMeta.value?.cwd ?? "");
 
 const showBotContext = ref(false);
 
@@ -80,6 +83,7 @@ const links = computed(() =>
 
 const ended = computed(() => Boolean(props.turn.end));
 const streaming = computed(() => props.live && !ended.value);
+const animateBubble = computed(() => !ended.value);
 const failed = computed(
   () => Boolean(props.turn.end && props.turn.end.stopReason !== "end_turn" && props.turn.end.stopReason !== "cancelled"),
 );
@@ -96,7 +100,9 @@ const toolCallCount = computed(() =>
   props.turn.segments.reduce((n, seg) => (seg.kind === "tools" ? n + seg.calls.length : n), 0),
 );
 
-const turnDiffFiles = computed(() => extractTurnDiffs(props.turn.segments, activeMeta.value?.cwd));
+const turnDiffFiles = computed(() =>
+  streaming.value ? [] : extractTurnDiffs(props.turn.segments, resolvedCwd.value),
+);
 
 const taskDurationMs = computed<number | undefined>(() => {
   const d = props.turn.end?.durationMs;
@@ -402,7 +408,7 @@ const actionItems = computed<ActionItemType[]>(() => {
     </div>
 
     <!-- User Bubble with local custom avatar -->
-    <div v-if="turn.user" class="mine mb-3 animate-xc-bubble-in">
+    <div v-if="turn.user" class="mine mb-3" :class="{ 'animate-xc-bubble-in': animateBubble }">
       <Bubble
         placement="end"
         variant="filled"
@@ -487,7 +493,7 @@ const actionItems = computed<ActionItemType[]>(() => {
     </div>
 
     <!-- Agent Bubble with XMarkdown rendering and @antdv-next/x Actions -->
-    <div v-if="!isStandaloneNotice && hasAgentContent" class="group/turn min-w-0 animate-xc-bubble-in">
+    <div v-if="!isStandaloneNotice && hasAgentContent" class="group/turn min-w-0" :class="{ 'animate-xc-bubble-in': animateBubble }">
       <Bubble
         placement="start"
         variant="borderless"
@@ -580,7 +586,7 @@ const actionItems = computed<ActionItemType[]>(() => {
                 {{ block.text }}
               </div>
               <div v-else-if="block.kind === 'text'" class="mb-[6px]">
-                <TextBlock :content="block.text" :streaming="streaming && block.isLast" :cwd="activeMeta?.cwd || ''" />
+                <TextBlock :content="block.text" :streaming="streaming && block.isLast" :cwd="resolvedCwd" />
               </div>
             </template>
 

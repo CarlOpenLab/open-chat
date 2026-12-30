@@ -44,42 +44,48 @@ interface SkillEntry {
   source?: "project" | "user";
 }
 
-const gitCache = new Map<string, { info: GitInfo | null; fallback: boolean }>();
-const skillsCache = new Map<string, SkillInfo[]>();
+const GIT_CACHE_TTL_MS = 20_000;
+const SKILLS_CACHE_TTL_MS = 30_000;
+const gitCache = new Map<string, { info: GitInfo | null; fallback: boolean; at: number }>();
+const skillsCache = new Map<string, { list: SkillInfo[]; at: number }>();
 
-const props = defineProps<{
-  value: string;
-  conversationId?: string;
-  live: LiveState;
-  agentId: string;
-  agentName: string;
-  cwd: string;
-  sending: boolean;
-  disabled?: boolean;
-  /** Disallow changing the working directory once a conversation has turns. */
-  cwdLocked?: boolean;
-  placeholder?: string;
-  /** Optional pre-selected model value before a conversation starts. */
-  selectedModelValue?: string;
-  /** Optional pre-selected thinking/reasoning effort value before live options arrive. */
-  selectedThoughtValue?: string;
-  /** Persist thinking effort changes as Chat's default preference (false for Bot chats). */
-  persistChatEffort?: boolean;
-  /** Lock provider switching inside an active conversation (e.g. Bot chats). */
-  lockProvider?: boolean;
-  /** Commit provider switch only when clicking a model/agent row (used in active chats). */
-  commitProviderOnPick?: boolean;
-  /** Recent directories shown as quiet quick-switch chips under the composer. */
-  recentDirs?: string[];
-  /** Pending permission requests for the active conversation. */
-  pendingPerms?: PendingPermission[];
-  /** Queued follow-up messages waiting to be sent. */
-  queuedMessages?: QueuedMessage[];
-  /** Highlight the git branch selector as the base branch for a new Worktree. */
-  worktreeMode?: boolean;
-  /** Hide the working-directory and git-branch chips (used by Bot conversations). */
-  hideCwd?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    value: string;
+    active?: boolean;
+    conversationId?: string;
+    live: LiveState;
+    agentId: string;
+    agentName: string;
+    cwd: string;
+    sending: boolean;
+    disabled?: boolean;
+    /** Disallow changing the working directory once a conversation has turns. */
+    cwdLocked?: boolean;
+    placeholder?: string;
+    /** Optional pre-selected model value before a conversation starts. */
+    selectedModelValue?: string;
+    /** Optional pre-selected thinking/reasoning effort value before live options arrive. */
+    selectedThoughtValue?: string;
+    /** Persist thinking effort changes as Chat's default preference (false for Bot chats). */
+    persistChatEffort?: boolean;
+    /** Lock provider switching inside an active conversation (e.g. Bot chats). */
+    lockProvider?: boolean;
+    /** Commit provider switch only when clicking a model/agent row (used in active chats). */
+    commitProviderOnPick?: boolean;
+    /** Recent directories shown as quiet quick-switch chips under the composer. */
+    recentDirs?: string[];
+    /** Pending permission requests for the active conversation. */
+    pendingPerms?: PendingPermission[];
+    /** Queued follow-up messages waiting to be sent. */
+    queuedMessages?: QueuedMessage[];
+    /** Highlight the git branch selector as the base branch for a new Worktree. */
+    worktreeMode?: boolean;
+    /** Hide the working-directory and git-branch chips (used by Bot conversations). */
+    hideCwd?: boolean;
+  }>(),
+  { active: true },
+);
 
 const emit = defineEmits<{
   "update:value": [value: string];
@@ -359,7 +365,7 @@ async function doDeleteBranch() {
   try {
     const res = await api.gitDeleteBranch(props.cwd, branch, deleteBranchForce.value);
     gitInfo.value = res;
-    gitCache.set(props.cwd, { info: res, fallback: false });
+    gitCache.set(props.cwd, { info: res, fallback: false, at: Date.now() });
     deletingBranch.value = null;
     deleteBranchForce.value = false;
     message.success(`已删除分支 ${branch}`);
@@ -370,7 +376,7 @@ async function doDeleteBranch() {
   }
 }
 
-async function refreshGit(dir: string) {
+async function refreshGit(dir: string, opts?: { force?: boolean }) {
   if (!dir) {
     gitInfo.value = null;
     gitFallbackRepo.value = false;
@@ -379,12 +385,15 @@ async function refreshGit(dir: string) {
   const cached = gitCache.get(dir);
   gitInfo.value = cached?.info ?? null;
   gitFallbackRepo.value = cached?.fallback ?? false;
+  if (cached && !opts?.force && Date.now() - cached.at < GIT_CACHE_TTL_MS) {
+    return;
+  }
   try {
     const info = await api.gitInfo(dir);
     if (props.cwd !== dir) return;
     gitInfo.value = info;
     gitFallbackRepo.value = false;
-    gitCache.set(dir, { info, fallback: false });
+    gitCache.set(dir, { info, fallback: false, at: Date.now() });
   } catch {
     if (props.cwd !== dir) return;
     gitInfo.value = null;
@@ -393,7 +402,7 @@ async function refreshGit(dir: string) {
       if (props.cwd !== dir) return;
       const fallback = Boolean(listing?.isRepo);
       gitFallbackRepo.value = fallback;
-      gitCache.set(dir, { info: null, fallback });
+      gitCache.set(dir, { info: null, fallback, at: Date.now() });
     } catch {
       if (props.cwd === dir) gitFallbackRepo.value = false;
     }
@@ -413,7 +422,7 @@ watch(
 function onBranchPopoverOpenChange(open: boolean) {
   branchPopoverOpen.value = open;
   if (open) {
-    if (props.cwd) void refreshGit(props.cwd);
+    if (props.cwd) void refreshGit(props.cwd, { force: true });
   } else {
     creatingBranch.value = false;
     newBranchName.value = "";
@@ -440,7 +449,7 @@ async function submitCreateBranch() {
   try {
     const res = await api.gitCreateBranch(props.cwd, name);
     gitInfo.value = res;
-    gitCache.set(props.cwd, { info: res, fallback: false });
+    gitCache.set(props.cwd, { info: res, fallback: false, at: Date.now() });
     creatingBranch.value = false;
     newBranchName.value = "";
     branchPopoverOpen.value = false;
@@ -458,7 +467,7 @@ async function switchBranch(branch: string) {
   try {
     const res = await api.gitCheckout(props.cwd, branch);
     gitInfo.value = res;
-    gitCache.set(props.cwd, { info: res, fallback: false });
+    gitCache.set(props.cwd, { info: res, fallback: false, at: Date.now() });
     branchPopoverOpen.value = false;
     message.success(`已切换到分支 ${res.branch || branch}`);
   } catch (e) {
@@ -482,14 +491,17 @@ async function refreshSkills(dir: string, opts?: { force?: boolean }) {
     refreshingSkills.value = true;
   } else {
     const cached = skillsCache.get(key);
-    if (cached) localSkills.value = cached;
+    if (cached) {
+      localSkills.value = cached.list;
+      if (Date.now() - cached.at < SKILLS_CACHE_TTL_MS) return;
+    }
   }
   const startedAt = performance.now();
   try {
     const list = (await api.listSkills(dir)) ?? [];
     if (seq !== skillsRefreshSeq) return;
     localSkills.value = list;
-    skillsCache.set(key, list);
+    skillsCache.set(key, { list, at: Date.now() });
   } catch {
     if (seq !== skillsRefreshSeq) return;
     if (!opts?.force && !skillsCache.has(key)) localSkills.value = [];
@@ -508,8 +520,8 @@ function onManualRefreshSkills() {
 }
 
 function onWindowFocus() {
-  if (slashOpen.value) {
-    void refreshSkills(props.cwd);
+  if (props.active && slashOpen.value) {
+    void refreshSkills(props.cwd, { force: true });
   }
 }
 
@@ -616,7 +628,7 @@ watch(slashIndex, (idx) => {
 watch(slashOpen, (open) => {
   if (open) {
     skillFilter.value = "all";
-    void refreshSkills(props.cwd);
+    void refreshSkills(props.cwd, { force: true });
   }
 });
 

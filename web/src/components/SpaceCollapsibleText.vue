@@ -105,12 +105,14 @@ function collapse() {
 watch(
   () => [props.content, props.streaming],
   () => {
-    void nextTick(measure);
+    // ResizeObserver updates naturalHeight without forcing a synchronous scrollHeight reflow.
+    if (typeof ResizeObserver === "undefined") {
+      void nextTick(measure);
+    }
   },
 );
 
 onMounted(() => {
-  if (cachedHeight === undefined) measure();
   if (typeof ResizeObserver !== "undefined" && innerRef.value) {
     observer = new ResizeObserver((entries) => {
       const entry = entries[entries.length - 1];
@@ -118,6 +120,8 @@ onMounted(() => {
       applyHeight(entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height);
     });
     observer.observe(innerRef.value);
+  } else if (cachedHeight === undefined) {
+    measure();
   }
 });
 

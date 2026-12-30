@@ -1248,4 +1248,60 @@ describe("btw ephemeral side chats", () => {
     await mod.interruptPendingSteer("chat");
     expect(mocks.api.interrupt).toHaveBeenLastCalledWith("chat", steerBlocks, "");
   });
+
+  it("updates navMode and currentCwd synchronously on select before Open resolves", async () => {
+    const projectChat: Meta = { ...meta("proj-chat"), cwd: "/work/alpha" };
+    mod.store.metas["proj-chat"] = projectChat;
+    mod.store.navMode = "space";
+    mod.store.currentCwd = "/work/other";
+
+    let resolveOpen!: (v: ReturnType<typeof snapshot>) => void;
+    mocks.api.open.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveOpen = resolve; }),
+    );
+
+    const pending = mod.select("proj-chat");
+    // Immediately switched before api.open settles.
+    expect(mod.store.activeId).toBe("proj-chat");
+    expect(mod.store.navMode).toBe("chat");
+    expect(mod.store.currentCwd).toBe("/work/alpha");
+
+    await Promise.resolve();
+    resolveOpen({ ...snapshot(1, [user, delta("hi"), end], "host"), meta: projectChat });
+    await pending;
+    expect(mod.store.transcripts["proj-chat"].turns).toHaveLength(1);
+  });
+
+  it("defers trajectory projection until ensureTrajectory is called and stays synced with live pushes", async () => {
+    mocks.api.open.mockResolvedValueOnce({ ...snapshot(1, [user, delta("hello"), end], "host"), meta: meta("lazy-trj") });
+    await mod.select("lazy-trj");
+    // Not computed eagerly while TrajectoryPanel is closed.
+    expect(mod.store.trajectories["lazy-trj"]).toBeUndefined();
+
+    // Live push before TrajectoryPanel opens still buffers into raw events.
+    mocks.listener({
+      kind: "events",
+      conversationId: "lazy-trj",
+      epoch: "host",
+      revision: 2,
+      events: [{ ...user, id: "u2", blocks: [{ type: "text", text: "second" }] }, delta("world"), end],
+    });
+    expect(mod.store.trajectories["lazy-trj"]).toBeUndefined();
+
+    // Opening TrajectoryPanel materializes the full trajectory on demand.
+    const trj = mod.ensureTrajectory("lazy-trj");
+    expect(trj).toBeTruthy();
+    expect(trj!.turns).toHaveLength(2);
+    expect(mod.store.trajectories["lazy-trj"]).toBe(trj);
+
+    // Subsequent live pushes update the materialized trajectory incrementally.
+    mocks.listener({
+      kind: "events",
+      conversationId: "lazy-trj",
+      epoch: "host",
+      revision: 3,
+      events: [{ ...user, id: "u3", blocks: [{ type: "text", text: "third" }] }, delta("live"), end],
+    });
+    expect(mod.store.trajectories["lazy-trj"].turns).toHaveLength(3);
+  });
 });

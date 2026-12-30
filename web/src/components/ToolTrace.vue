@@ -45,6 +45,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   open: [];
   expand: [id: string, open: boolean];
+  "summary-mount": [];
 }>();
 
 defineSlots<{
@@ -55,6 +56,8 @@ defineSlots<{
 
 const summaryOverride = ref<boolean>();
 const summaryOpen = computed(() => summaryOverride.value ?? false);
+const summaryMounted = ref(false);
+let pendingSummaryOpen = false;
 const traceBodyRef = ref<HTMLElement | null>(null);
 
 watch(
@@ -123,7 +126,26 @@ function onSummaryClick() {
     emit("open");
     return;
   }
-  summaryOverride.value = !summaryOpen.value;
+  if (summaryOpen.value || pendingSummaryOpen) {
+    pendingSummaryOpen = false;
+    summaryOverride.value = false;
+    return;
+  }
+  if (summaryMounted.value) {
+    summaryOverride.value = true;
+    return;
+  }
+  // Mount lazily on first expand, then open on the next frame so the collapse-grid animates cleanly.
+  summaryMounted.value = true;
+  emit("summary-mount");
+  pendingSummaryOpen = true;
+  void nextTick(() => {
+    requestAnimationFrame(() => {
+      if (!pendingSummaryOpen) return;
+      pendingSummaryOpen = false;
+      summaryOverride.value = true;
+    });
+  });
 }
 </script>
 
@@ -170,7 +192,7 @@ function onSummaryClick() {
     </button>
 
     <div
-      v-if="props.mode !== 'open'"
+      v-if="props.mode !== 'open' && summaryMounted"
       class="collapse-grid"
       :class="{ 'collapse-grid-open': summaryOpen }"
     >

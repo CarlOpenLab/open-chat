@@ -3,9 +3,31 @@ import type { Theme } from "@meowsora/bloub-vue";
 import { playbackForActivity, type AvatarActivity, type BotAvatarSpec } from "./botAvatar";
 
 const cache = new Map<string, Promise<string>>();
+const resolvedCache = new Map<string, string>();
 const MAX_CONCURRENT_POSTERS = 6;
 let activePosters = 0;
 const pendingJobs: Array<() => Promise<void>> = [];
+
+export function posterBucketSize(displaySize: number): number {
+  return displaySize <= 48 ? 64 : 128;
+}
+
+function posterKey(
+  spec: BotAvatarSpec,
+  options: { theme: Theme; state?: AvatarActivity; size?: number },
+): string {
+  const size = options.size ?? 128;
+  const theme = options.theme;
+  const playback = playbackForActivity(options.state ?? "idle");
+  return `${spec.shape}|${spec.color}|${spec.material}|${spec.expression}|${playback.state}|${playback.level ?? ""}|${theme}|${size}`;
+}
+
+export function peekBloubPoster(
+  spec: BotAvatarSpec,
+  options: { theme: Theme; state?: AvatarActivity; size?: number },
+): string | undefined {
+  return resolvedCache.get(posterKey(spec, options));
+}
 
 function pump(): void {
   while (activePosters < MAX_CONCURRENT_POSTERS && pendingJobs.length) {
@@ -36,10 +58,13 @@ export function captureBloubPoster(
   const size = options.size ?? 128;
   const theme = options.theme;
   const playback = playbackForActivity(options.state ?? "idle");
-  const key = `${spec.shape}|${spec.color}|${spec.material}|${spec.expression}|${playback.state}|${playback.level ?? ""}|${theme}|${size}`;
+  const key = posterKey(spec, { theme, state: options.state, size });
   const hit = cache.get(key);
   if (hit) return hit;
-  const task = enqueue(() => renderPoster(spec, playback.state, playback.level, theme, size));
+  const task = enqueue(() => renderPoster(spec, playback.state, playback.level, theme, size)).then((url) => {
+    resolvedCache.set(key, url);
+    return url;
+  });
   cache.set(key, task);
   task.catch(() => {
     cache.delete(key);

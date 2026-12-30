@@ -4,13 +4,34 @@ import { Mermaid } from "@antdv-next/x";
 import { codeToHtml } from "@antdv-next/x/dist/code-highlighter/shiki";
 import codeHighlightStyle from "@antdv-next/x/dist/code-highlighter/style/index";
 import { Button, Tooltip } from "antdv-next";
-import { computed, defineComponent, h, inject, onBeforeUnmount, ref, shallowRef, watch, type VNode } from "vue";
+import { computed, defineComponent, h, inject, onBeforeUnmount, onMounted, ref, shallowRef, watch, type VNode } from "vue";
 import { markdownDarkKey } from "../theme-keys";
 
 const PREFIX_CLS = "antd-code-highlighter";
 const MAX_CACHE_ENTRIES = 256;
 const htmlCache = new Map<string, string>();
 const pendingHighlights = new Map<string, Promise<void>>();
+const visibleCallbacks = new WeakMap<Element, () => void>();
+let visibilityObserver: IntersectionObserver | null = null;
+
+function getVisibilityObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === "undefined") return null;
+  if (!visibilityObserver) {
+    visibilityObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const cb = visibleCallbacks.get(entry.target);
+          visibilityObserver?.unobserve(entry.target);
+          visibleCallbacks.delete(entry.target);
+          cb?.();
+        }
+      },
+      { rootMargin: "350px 0px" },
+    );
+  }
+  return visibilityObserver;
+}
 
 const textOf = (nodes: VNode[]): string =>
   nodes
@@ -77,10 +98,20 @@ const CachedCodeHighlighter = defineComponent({
   },
   setup(props) {
     const [hashId, cssVarCls] = codeHighlightStyle(computed(() => PREFIX_CLS));
+    const rootEl = ref<HTMLElement | null>(null);
     const copied = ref(false);
     const html = shallowRef("");
+    let nearViewport = typeof IntersectionObserver === "undefined";
     let requestId = 0;
     let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+    const runHighlight = (id: number, key: string) => {
+      void highlight(key, props.content, props.language, props.theme).then(() => {
+        if (id !== requestId) return;
+        const next = readCache(key);
+        if (next !== undefined) html.value = next;
+      });
+    };
 
     const apply = () => {
       const id = ++requestId;
@@ -91,14 +122,31 @@ const CachedCodeHighlighter = defineComponent({
         return;
       }
       html.value = `<pre><code>${escapeHtml(props.content)}</code></pre>`;
-      void highlight(key, props.content, props.language, props.theme).then(() => {
-        if (id !== requestId) return;
-        const next = readCache(key);
-        if (next !== undefined) html.value = next;
-      });
+      if (nearViewport) {
+        runHighlight(id, key);
+      }
     };
 
     watch(() => [props.content, props.language, props.theme], apply, { immediate: true });
+
+    onMounted(() => {
+      if (nearViewport) return;
+      const el = rootEl.value;
+      const obs = getVisibilityObserver();
+      if (!el || !obs) {
+        nearViewport = true;
+        apply();
+        return;
+      }
+      visibleCallbacks.set(el, () => {
+        nearViewport = true;
+        const key = cacheKey(props.content, props.language, props.theme);
+        if (readCache(key) === undefined) {
+          runHighlight(requestId, key);
+        }
+      });
+      obs.observe(el);
+    });
 
     const handleCopy = async () => {
       try {
@@ -116,11 +164,15 @@ const CachedCodeHighlighter = defineComponent({
 
     onBeforeUnmount(() => {
       if (copyTimer !== undefined) clearTimeout(copyTimer);
+      if (rootEl.value && visibilityObserver) {
+        visibilityObserver.unobserve(rootEl.value);
+        visibleCallbacks.delete(rootEl.value);
+      }
     });
 
     return () => {
       const theme = props.theme === "dark" ? "dark" : "light";
-      return h("div", { class: [PREFIX_CLS, `${PREFIX_CLS}-${theme}`, hashId.value, cssVarCls.value] }, [
+      return h("div", { ref: rootEl, class: [PREFIX_CLS, `${PREFIX_CLS}-${theme}`, hashId.value, cssVarCls.value] }, [
         h("div", { class: `${PREFIX_CLS}-header` }, [
           h("span", { class: `${PREFIX_CLS}-lang` }, props.language || "text"),
           h("div", { class: `${PREFIX_CLS}-actions` }, [

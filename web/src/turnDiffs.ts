@@ -1,3 +1,4 @@
+import { toRaw } from "vue";
 import { stripInjectedContext } from "./promptContext";
 import type { Segment, Turn } from "./transcript";
 import { userText } from "./transcript";
@@ -38,18 +39,86 @@ export interface TurnDiffSnapshot {
   totalRemoved: number;
 }
 
-export function diffLineCounts(oldText: string | null | undefined, newText: string): { add: number; del: number } {
-  const b = newText.split("\n");
-  if (!oldText) return { add: b.length, del: 0 };
-  const a = oldText.split("\n");
-  const ops = computeLineOps(a, b);
-  let add = 0;
-  let del = 0;
-  for (const op of ops) {
-    if (op.kind === "add") add++;
-    else if (op.kind === "del") del++;
+const DIFF_COUNT_CACHE_LIMIT = 512;
+const diffCountCache = new Map<string, { add: number; del: number }>();
+
+function readDiffCountCache(key: string): { add: number; del: number } | undefined {
+  const hit = diffCountCache.get(key);
+  if (!hit) return undefined;
+  diffCountCache.delete(key);
+  diffCountCache.set(key, hit);
+  return hit;
+}
+
+function writeDiffCountCache(key: string, val: { add: number; del: number }) {
+  diffCountCache.delete(key);
+  diffCountCache.set(key, val);
+  while (diffCountCache.size > DIFF_COUNT_CACHE_LIMIT) {
+    const oldest = diffCountCache.keys().next().value;
+    if (oldest === undefined) break;
+    diffCountCache.delete(oldest);
   }
-  return { add, del };
+}
+
+export function diffLineCounts(oldText: string | null | undefined, newText: string): { add: number; del: number } {
+  if (!oldText) {
+    let lines = 1;
+    for (let i = 0; i < newText.length; i++) if (newText.charCodeAt(i) === 10) lines++;
+    return { add: lines, del: 0 };
+  }
+  const cacheable = oldText.length + newText.length <= 65_536;
+  const key = cacheable ? `${oldText.length}:${newText.length}\0${oldText}\0${newText}` : "";
+  if (cacheable) {
+    const cached = readDiffCountCache(key);
+    if (cached) return cached;
+  }
+  const a = oldText.split("\n");
+  const b = newText.split("\n");
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+
+  const n = a.length - head - tail;
+  const m = b.length - head - tail;
+  let res: { add: number; del: number };
+  if (n === 0 && m === 0) {
+    res = { add: 0, del: 0 };
+  } else if (n === 0) {
+    res = { add: m, del: 0 };
+  } else if (m === 0) {
+    res = { add: 0, del: n };
+  } else if (n * m <= 250_000) {
+    // Two-row LCS length DP: O(min(n,m)) memory, zero LineOp object allocations.
+    const shortA = n <= m;
+    const rows = shortA ? m : n;
+    const cols = shortA ? n : m;
+    let prev = new Uint32Array(cols + 1);
+    let curr = new Uint32Array(cols + 1);
+    for (let r = 0; r < rows; r++) {
+      const rv = shortA ? b[head + r] : a[head + r];
+      for (let c = 0; c < cols; c++) {
+        const cv = shortA ? a[head + c] : b[head + c];
+        if (rv === cv) {
+          curr[c + 1] = prev[c] + 1;
+        } else {
+          const up = prev[c + 1];
+          const left = curr[c];
+          curr[c + 1] = up >= left ? up : left;
+        }
+      }
+      const tmp = prev;
+      prev = curr;
+      curr = tmp;
+      curr.fill(0);
+    }
+    const lcs = prev[cols];
+    res = { add: m - lcs, del: n - lcs };
+  } else {
+    res = { add: m, del: n };
+  }
+  if (cacheable) writeDiffCountCache(key, res);
+  return res;
 }
 
 type LineOp = { kind: "ctx" | "add" | "del"; text: string; oldNo: number | null; newNo: number | null };
@@ -284,9 +353,35 @@ function diffsOfCall(call: ToolCall) {
   );
 }
 
+const turnDiffsCache = new WeakMap<
+  Segment[],
+  { cwd: string; segLen: number; toolCallCount: number; lastCallSig: string; files: FileDiffEntry[] }
+>();
+
 export function extractTurnDiffs(segments: Segment[], cwd?: string): FileDiffEntry[] {
+  const rawSegments = toRaw(segments);
+  const normCwd = cwd ?? "";
+  let toolCallCount = 0;
+  let lastCallSig = "";
+  for (const seg of rawSegments) {
+    if (seg.kind !== "tools") continue;
+    toolCallCount += seg.calls.length;
+    const last = seg.calls[seg.calls.length - 1];
+    if (last) lastCallSig = `${last.toolCallId}:${last.status ?? ""}:${last.content?.length ?? 0}`;
+  }
+  const cached = turnDiffsCache.get(rawSegments);
+  if (
+    cached &&
+    cached.cwd === normCwd &&
+    cached.segLen === rawSegments.length &&
+    cached.toolCallCount === toolCallCount &&
+    cached.lastCallSig === lastCallSig
+  ) {
+    return cached.files;
+  }
+
   const map = new Map<string, FileDiffEntry>();
-  for (const seg of segments) {
+  for (const seg of rawSegments) {
     if (seg.kind !== "tools") continue;
     for (const call of seg.calls) {
       for (const d of diffsOfCall(call)) {
@@ -325,13 +420,36 @@ export function extractTurnDiffs(segments: Segment[], cwd?: string): FileDiffEnt
   // Recompute accurate merged stats for files edited multiple times in the same turn.
   for (const entry of map.values()) {
     if (entry.patches.length > 1) {
-      const merged = buildUnifiedFileDiff(entry.patches);
-      entry.added = merged.added;
-      entry.removed = merged.removed;
+      const merged: Array<{ oldText?: string | null; newText: string }> = [];
+      for (const p of entry.patches) {
+        const prev = merged[merged.length - 1];
+        if (prev && p.oldText != null && prev.newText === p.oldText) {
+          prev.newText = p.newText;
+        } else {
+          merged.push({ oldText: p.oldText, newText: p.newText });
+        }
+      }
+      let added = 0;
+      let removed = 0;
+      for (const seg of merged) {
+        const c = diffLineCounts(seg.oldText, seg.newText);
+        added += c.add;
+        removed += c.del;
+      }
+      entry.added = added;
+      entry.removed = removed;
     }
   }
 
-  return [...map.values()];
+  const files = [...map.values()];
+  turnDiffsCache.set(rawSegments, {
+    cwd: normCwd,
+    segLen: rawSegments.length,
+    toolCallCount,
+    lastCallSig,
+    files,
+  });
+  return files;
 }
 
 function turnSummaryTitle(turn: Turn, turnIndex: number): string {

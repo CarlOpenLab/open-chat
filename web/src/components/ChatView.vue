@@ -12,9 +12,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } fro
 import { api } from "../api";
 import { applyViewportScroll } from "../scrollJump";
 import {
-  activeLive,
-  activeMeta,
-  activeTranscript,
   botById,
   cancel,
   connect,
@@ -22,6 +19,7 @@ import {
   forkConversation,
   interruptQueued,
   isArchived,
+  liveOf,
   newConversationInDir,
   openBotChat,
   pin,
@@ -56,8 +54,20 @@ import ForkDivider from "./ForkDivider.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import TurnView from "./TurnView.vue";
 
-const meta = computed(() => activeMeta.value!);
-const live = computed(() => activeLive.value);
+const props = withDefaults(
+  defineProps<{
+    conversationId?: string;
+    active?: boolean;
+  }>(),
+  {
+    conversationId: undefined,
+    active: true,
+  },
+);
+
+const convId = computed(() => props.conversationId ?? store.activeId ?? "");
+const meta = computed(() => store.metas[convId.value]!);
+const live = computed(() => liveOf(convId.value));
 const selectedModelValue = computed(() => {
   const pending = store.startingModels[meta.value.id];
   if (pending) return pending;
@@ -69,7 +79,7 @@ const selectedModelValue = computed(() => {
 const selectedThoughtValue = computed(
   () => store.startingThoughts[meta.value.id] || meta.value.thoughtValue || undefined,
 );
-const transcript = computed(() => activeTranscript.value);
+const transcript = computed(() => (convId.value ? store.transcripts[convId.value] ?? null : null));
 const usage = computed(() => {
   const liveUsage = normalizeUsage(live.value?.usage);
   if (hasContextUsage(liveUsage)) return liveUsage;
@@ -114,8 +124,9 @@ const following = ref(true);
 const canScroll = ref(false);
 const folderOpen = ref(false);
 
-const INITIAL_RENDER_TURNS = 10;
+const INITIAL_RENDER_TURNS = 6;
 const LOAD_MORE_STEP = 15;
+const EMPTY_SCROLLER_ITEMS: MessageScrollerItem[] = [];
 const renderLimit = ref(INITIAL_RENDER_TURNS);
 
 const running = computed(() => live.value.status === "running");
@@ -359,10 +370,10 @@ function updateScrollable() {
 }
 
 function scheduleUpdateScrollable() {
-  if (scrollableRaf) return;
+  if (!props.active || scrollableRaf) return;
   scrollableRaf = requestAnimationFrame(() => {
     scrollableRaf = 0;
-    updateScrollable();
+    if (props.active) updateScrollable();
   });
 }
 
@@ -373,9 +384,9 @@ function scrollToBottom(smooth = false) {
 }
 
 watch(
-  () => [meta.value.id, transcript.value?.version, turns.value.length],
-  () => {
-    scheduleUpdateScrollable();
+  () => [props.active, meta.value.id, transcript.value?.version, turns.value.length],
+  ([active]) => {
+    if (active) scheduleUpdateScrollable();
   },
 );
 
@@ -386,28 +397,45 @@ watch(
     deleting.value = false;
     railJumpSeq++;
     renderLimit.value = INITIAL_RENDER_TURNS;
+    if (!props.active) return;
     await nextTick();
     scrollToBottom(false);
     updateScrollable();
     // Defer ACP session connect by one frame so the switched conversation paints first.
     requestAnimationFrame(() => {
-      if (meta.value?.id === id && live.value.status === "idle") void connect(id);
+      if (props.active && meta.value?.id === id && live.value.status === "idle") void connect(id);
+    });
+  },
+);
+
+watch(
+  () => props.active,
+  async (active) => {
+    if (!active) return;
+    await nextTick();
+    if (!props.active) return;
+    if (following.value) scrollToBottom(false);
+    updateScrollable();
+    const id = meta.value.id;
+    requestAnimationFrame(() => {
+      if (props.active && meta.value?.id === id && live.value.status === "idle") void connect(id);
     });
   },
 );
 
 onMounted(async () => {
+  window.addEventListener("resize", scheduleUpdateScrollable);
+  if (!props.active) return;
   await nextTick();
   scrollToBottom();
   updateScrollable();
-  window.addEventListener("resize", scheduleUpdateScrollable);
   const id = meta.value.id;
   requestAnimationFrame(() => {
-    if (meta.value?.id === id && live.value.status === "idle") void connect(id);
+    if (props.active && meta.value?.id === id && live.value.status === "idle") void connect(id);
   });
 });
 onBeforeUnmount(() => {
-  if (activeChatMenu.value) activeChatMenu.value = null;
+  if (props.active && activeChatMenu.value === menu.value) activeChatMenu.value = null;
   window.removeEventListener("resize", scheduleUpdateScrollable);
   if (scrollableRaf) {
     cancelAnimationFrame(scrollableRaf);
@@ -589,9 +617,9 @@ const menu = computed(() => ({
 }));
 
 watch(
-  menu,
-  (m) => {
-    activeChatMenu.value = m;
+  [() => props.active, menu],
+  ([active, m]) => {
+    if (active) activeChatMenu.value = m;
   },
   { immediate: true },
 );
@@ -774,7 +802,7 @@ async function changeDir(path: string) {
               :size="48"
               :halo="false"
               state="loading"
-              animated
+              :animated="props.active"
               interactive
             />
             <div
@@ -807,7 +835,7 @@ async function changeDir(path: string) {
               :size="76"
               :halo="false"
               :state="live.status === 'error' ? 'sad' : 'happy'"
-              animated
+              :animated="props.active"
               interactive
               antics
             />
@@ -823,13 +851,12 @@ async function changeDir(path: string) {
 
         <MessageScroller
           ref="scroller"
-          :key="meta.id"
           :follow="following"
           :smooth="false"
           class="flex-1 min-h-0"
           :busy="running"
-          :navigation="turns.length > 1 ? 'rail' : undefined"
-          :items="scrollerItems"
+          :navigation="props.active && turns.length > 1 ? 'rail' : undefined"
+          :items="props.active ? scrollerItems : EMPTY_SCROLLER_ITEMS"
           item-selector="[data-message-id]"
           :back-to-bottom="canScroll"
           @pointerdown.capture="onScrollerPointerDown"
@@ -868,6 +895,7 @@ async function changeDir(path: string) {
               :data-message-id="turn.id"
               :turn="turn"
               :conversation-id="meta.id"
+              :cwd="meta.cwd"
               :agent-id="turn.agentId || meta.agentId"
               :agent-name="turn.agentName || meta.agentName"
               :bot-name="meta.botId ? botDisplayName : undefined"
@@ -896,6 +924,7 @@ async function changeDir(path: string) {
         <div class="max-w-content mx-auto">
           <Composer
             v-model:value="draft"
+            :active="props.active"
             :conversation-id="meta.id"
             :live="live"
             :agent-id="meta.agentId"

@@ -2829,7 +2829,22 @@ func (h *Host) openSpace(id, sessionID string) (SpaceDetail, error) {
 		sp = updated
 	}
 	h.restoreSpaceRuntime(id, sess.ID)
-	h.healSpaceTranscript(id, sess.ID)
+	runKey := spaceRunKey(id, sess.ID)
+	repo, repoErr := h.spaces.repositoryForRunKey(runKey, false)
+	isV2 := repoErr == nil && repo != nil && repo.storageState() == SpaceStorageV2
+	var v2Manifest *SpaceSessionManifest
+	var v2Page *SpaceIndexPage
+	var v2Items []SpaceIndexItem
+	var v2HasMore bool
+	var v2NextBefore int64
+	if isV2 {
+		v2Manifest, v2Page, v2Items, v2HasMore, v2NextBefore = repo.openSummary()
+		if h.healSpaceOpenRuns(runKey, v2Manifest.OpenRuns) {
+			v2Manifest, v2Page, v2Items, v2HasMore, v2NextBefore = repo.openSummary()
+		}
+	} else {
+		h.healSpaceTranscript(id, sess.ID)
+	}
 	dec := h.decorateSpace(sp)
 	members, pendingDispatches, queuedTasks := h.spaceControlState(sp, sess.ID)
 	detail := SpaceDetail{
@@ -2844,18 +2859,16 @@ func (h *Host) openSpace(id, sessionID string) (SpaceDetail, error) {
 		cp := board
 		detail.Board = &cp
 	}
-	if repo, err := h.spaces.repositoryForRunKey(spaceRunKey(id, sess.ID), false); err == nil && repo != nil && repo.storageState() == SpaceStorageV2 {
-		manifest, page, items, hasMore, nextBefore := repo.openSummary()
-		detail.Manifest = manifest
-		detail.IndexPage = page
-		detail.Items = items
-		detail.HasMore = hasMore
-		detail.NextBeforeSeq = nextBefore
-		detail.LatestSeq = manifest.LatestSeq
-		detail.IndexHead = manifest.IndexHead
-		detail.StorageState = manifest.StorageState
+	if isV2 {
+		detail.Manifest = v2Manifest
+		detail.IndexPage = v2Page
+		detail.Items = v2Items
+		detail.HasMore = v2HasMore
+		detail.NextBeforeSeq = v2NextBefore
+		detail.LatestSeq = v2Manifest.LatestSeq
+		detail.IndexHead = v2Manifest.IndexHead
+		detail.StorageState = v2Manifest.StorageState
 	} else {
-		runKey := spaceRunKey(id, sess.ID)
 		detail.Events = h.spaces.transcript(runKey)
 		detail.LatestSeq = h.spaces.latestSeq(runKey)
 		detail.StorageState = SpaceStorageLegacy
@@ -2897,11 +2910,10 @@ func (h *Host) scheduleSpaceMigration(spaceID, sessionID string) {
 	}()
 }
 
-// healSpaceTranscript closes runs left without bot_run_end by a previous crash
-// or session close (excluding anything currently live), so replays don't render
-// them as forever-streaming.
-func (h *Host) healSpaceTranscript(spaceID, sessionID string) {
-	runKey := spaceRunKey(spaceID, sessionID)
+func (h *Host) healSpaceOpenRuns(runKey string, liveRuns []SpaceOpenRun) bool {
+	if len(liveRuns) == 0 {
+		return false
+	}
 	h.spaceMu.Lock()
 	rt := h.spaceRuntimes[runKey]
 	live := map[string]bool{}
@@ -2914,31 +2926,52 @@ func (h *Host) healSpaceTranscript(spaceID, sessionID string) {
 	}
 	h.spaceMu.Unlock()
 
+	healed := false
+	for i := len(liveRuns) - 1; i >= 0; i-- {
+		run := liveRuns[i]
+		if live[run.RunID] {
+			continue
+		}
+		ev := Event{
+			"type":       "bot_run_end",
+			"runId":      run.RunID,
+			"botId":      run.BotID,
+			"botName":    run.BotName,
+			"stopReason": "error",
+			"error":      "上次会话中断，此任务未完成",
+			"t":          now(),
+		}
+		if run.WorkerID != "" {
+			ev["workerId"] = run.WorkerID
+			ev["instanceName"] = run.InstanceName
+		}
+		h.emitSpace(runKey, ev)
+		healed = true
+	}
+	return healed
+}
+
+// healSpaceTranscript closes runs left without bot_run_end by a previous crash
+// or session close (excluding anything currently live), so replays don't render
+// them as forever-streaming.
+func (h *Host) healSpaceTranscript(spaceID, sessionID string) {
+	runKey := spaceRunKey(spaceID, sessionID)
 	if repo, err := h.spaces.repositoryForRunKey(runKey, false); err == nil && repo != nil && repo.storageState() == SpaceStorageV2 {
 		manifest, _, _, _, _ := repo.openSummary()
-		liveRuns := manifest.OpenRuns
-		for i := len(liveRuns) - 1; i >= 0; i-- {
-			run := liveRuns[i]
-			if live[run.RunID] {
-				continue
-			}
-			ev := Event{
-				"type":       "bot_run_end",
-				"runId":      run.RunID,
-				"botId":      run.BotID,
-				"botName":    run.BotName,
-				"stopReason": "error",
-				"error":      "上次会话中断，此任务未完成",
-				"t":          now(),
-			}
-			if run.WorkerID != "" {
-				ev["workerId"] = run.WorkerID
-				ev["instanceName"] = run.InstanceName
-			}
-			h.emitSpace(runKey, ev)
-		}
+		h.healSpaceOpenRuns(runKey, manifest.OpenRuns)
 		return
 	}
+	h.spaceMu.Lock()
+	rt := h.spaceRuntimes[runKey]
+	live := map[string]bool{}
+	if rt != nil {
+		for _, sess := range rt.sessions {
+			if sess.activeRun != nil {
+				live[sess.activeRun.runID] = true
+			}
+		}
+	}
+	h.spaceMu.Unlock()
 	events := h.spaces.transcript(runKey)
 	if len(events) == 0 {
 		return

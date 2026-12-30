@@ -936,6 +936,9 @@ export const activeWorkspaceCwd = computed(() => {
   return (!isInternalScratchDir(store.currentCwd) && store.currentCwd) || defaultRecentDir();
 });
 export const activeLive = computed(() => (store.activeId ? store.lives[store.activeId] ?? idleLive() : idleLive()));
+export function liveOf(id?: string | null): LiveState {
+  return id ? store.lives[id] ?? idleLive() : idleLive();
+}
 export const activeTranscript = computed(() => (store.activeId ? store.transcripts[store.activeId] ?? null : null));
 
 /**
@@ -998,6 +1001,28 @@ interface ChatStream {
 let hostGeneration = 0;
 let settingsVersion = 0;
 const chatStreams = new Map<string, ChatStream>();
+/** Raw (non-reactive) event logs per loaded conversation so Trajectory builds lazily on demand. */
+const rawEventsById = new Map<string, HostEvent[]>();
+
+function yieldToMain(): Promise<void> {
+  const sched = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (sched && typeof sched.yield === "function") {
+    return sched.yield();
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+export function ensureTrajectory(id: string | null | undefined): Trajectory | null {
+  if (!id) return null;
+  const existing = store.trajectories[id];
+  if (existing) return existing;
+  const events = rawEventsById.get(id);
+  if (!events) return null;
+  const trj = emptyTrajectory();
+  if (events.length) applyTrajectory(trj, events);
+  store.trajectories[id] = trj;
+  return store.trajectories[id];
+}
 function chatStream(id: string): ChatStream {
   let stream = chatStreams.get(id);
   if (!stream) {
@@ -1020,7 +1045,7 @@ function seedFreshTranscript(id: string) {
   const stream = chatStream(id);
   if (stream.epoch === null && stream.revision === null && !stream.load) {
     if (!store.transcripts[id]) store.transcripts[id] = emptyTranscript();
-    if (!store.trajectories[id]) store.trajectories[id] = emptyTrajectory();
+    if (!rawEventsById.has(id)) rawEventsById.set(id, []);
     stream.fresh = true;
   }
 }
@@ -1044,8 +1069,15 @@ function drainChatStream(id: string, stream: ChatStream) {
       const revision: number = stream.revision + 1;
       const events = stream.pending.get(revision)!;
       apply(tr, events);
-      if (!store.trajectories[id]) store.trajectories[id] = emptyTrajectory();
-      applyTrajectory(store.trajectories[id], events);
+      const rawList = rawEventsById.get(id);
+      if (rawList) {
+        rawList.push(...events);
+      } else {
+        rawEventsById.set(id, [...events]);
+      }
+      if (store.trajectories[id]) {
+        applyTrajectory(store.trajectories[id], events);
+      }
       stream.pending.delete(revision);
       stream.revision = revision;
     }
@@ -1172,6 +1204,7 @@ function onPush(p: Push) {
       return;
     case "removed":
       forgetChatStream(p.conversationId);
+      rawEventsById.delete(p.conversationId);
       delete store.metas[p.conversationId];
       delete store.transcripts[p.conversationId];
       delete store.trajectories[p.conversationId];
@@ -1581,6 +1614,7 @@ function resetHostStateForSwitch() {
   store.metas = {};
   store.transcripts = {};
   store.trajectories = {};
+  rawEventsById.clear();
   store.lives = {};
   store.drafts = {};
   store.btwThreads = {};
@@ -1885,16 +1919,34 @@ function load(id: string): Promise<void> {
     // request started (even if a delayed frame briefly suggested an old epoch).
     setStreamEpoch(stream, conv.epoch);
     if (stream.revision !== null && conv.revision < stream.revision) return;
+    const events = conv.events ?? [];
     const tr = emptyTranscript();
-    apply(tr, conv.events ?? []);
-    const trj = emptyTrajectory();
-    applyTrajectory(trj, conv.events ?? []);
+    if (events.length > 800) {
+      let deadline = performance.now() + 50;
+      for (let offset = 0; offset < events.length; offset += 400) {
+        apply(tr, events.slice(offset, offset + 400));
+        if (offset + 400 < events.length && performance.now() >= deadline) {
+          await yieldToMain();
+          if (!current()) return;
+          if (stream.epoch !== epoch && stream.epoch !== conv.epoch) return;
+          if (stream.revision !== null && conv.revision < stream.revision) return;
+          deadline = performance.now() + 50;
+        }
+      }
+    } else {
+      apply(tr, events);
+    }
+    rawEventsById.set(id, events);
     stream.revision = conv.revision;
     for (const revision of stream.pending.keys()) {
       if (revision <= conv.revision) stream.pending.delete(revision);
     }
     store.transcripts[id] = tr;
-    store.trajectories[id] = trj;
+    if (store.trajectories[id]) {
+      const trj = emptyTrajectory();
+      applyTrajectory(trj, events);
+      store.trajectories[id] = trj;
+    }
     if (stream.liveVersion === liveVersion) store.lives[id] = conv.live;
     if (stream.metaVersion === metaVersion) store.metas[id] = conv.meta;
     captureModels(store.metas[id]?.agentId, store.lives[id]?.configOptions);
@@ -1919,6 +1971,21 @@ function load(id: string): Promise<void> {
 
 let lastChatId: string | null = localStorage.getItem("x-chat.activeChat") || null;
 
+function syncSelectionContext(m: Meta | null | undefined) {
+  if (!m) return;
+  if (m.botId) {
+    if (store.navMode !== "bot") store.navMode = "bot";
+    store.botPanelBotId = m.botId;
+    store.botPanelPicker = false;
+  } else {
+    lastChatId = m.id;
+    localStorage.setItem("x-chat.activeChat", m.id);
+    if (store.navMode !== "chat") store.navMode = "chat";
+    const nextCwd = m.worktreeRepo || m.cwd || "";
+    store.currentCwd = isInternalScratchDir(nextCwd) ? "" : nextCwd;
+  }
+}
+
 export async function select(id: string | null) {
   const generation = hostGeneration;
   store.activeId = id;
@@ -1926,25 +1993,13 @@ export async function select(id: string | null) {
     closeSidebarOnMobile();
     localStorage.setItem("x-chat.active", id);
     if (store.turnOutcome[id] === "unseen") store.turnOutcome[id] = "done";
+    syncSelectionContext(store.metas[id]);
   } else {
     localStorage.removeItem("x-chat.active");
   }
   if (id && !store.transcripts[id]) await load(id);
   if (generation !== hostGeneration || store.activeId !== id) return;
-  const m = id ? store.metas[id] : null;
-  if (m) {
-    if (m.botId) {
-      if (store.navMode !== "bot") store.navMode = "bot";
-      store.botPanelBotId = m.botId;
-      store.botPanelPicker = false;
-    } else {
-      lastChatId = m.id;
-      localStorage.setItem("x-chat.activeChat", m.id);
-      if (store.navMode !== "chat") store.navMode = "chat";
-      const nextCwd = m.worktreeRepo || m.cwd || "";
-      store.currentCwd = isInternalScratchDir(nextCwd) ? "" : nextCwd;
-    }
-  }
+  syncSelectionContext(id ? store.metas[id] : null);
 }
 
 export function newConversation() {
@@ -2954,7 +3009,14 @@ async function loadSpace(id: string, sessionId?: string, selectionGeneration = s
         touchSpaceSession(sid);
         if (warmV2) {
           session.flush();
-          await session.resume();
+          const upToDate =
+            detail.latestSeq > 0 &&
+            detail.latestSeq === session.state.latestSeq &&
+            (!detail.indexHead || detail.indexHead === session.state.indexHead) &&
+            session.state.items.length > 0;
+          if (!upToDate) {
+            await session.resume();
+          }
           if (session.state.index.length > 0 && session.state.items.length === 0) {
             session.state.version++;
           }

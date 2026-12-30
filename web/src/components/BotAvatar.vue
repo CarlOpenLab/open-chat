@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { BloubBot, type ActionId, type AvatarHandle, type RenderStatus } from "@meowsora/bloub-vue";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { BloubBot, type ActionId, type AvatarHandle, type RenderStatus, type Theme } from "@meowsora/bloub-vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { captureBloubPoster, peekBloubPoster, posterBucketSize } from "../bloubPoster";
 import {
   avatarFeedbackForState,
+  bloubFallbackDataUri,
   colorHex,
   nextPokeGesture,
   playbackForActivity,
@@ -43,11 +45,47 @@ const botRef = ref<AvatarHandle | null>(null);
 const hoverLive = ref(false);
 const reducedMotion = ref(false);
 const renderFailed = ref(false);
-const theme = computed(() => (isDark.value ? "dark" : "light"));
+const liveReady = ref(false);
+const posterSrc = shallowRef("");
+let posterReqId = 0;
+const theme = computed<Theme>(() => (isDark.value ? "dark" : "light"));
 const playback = computed(() => playbackForActivity(props.state));
 const live = computed(
   () => !reducedMotion.value && Boolean(spec.value) && (props.animated || props.emphasis || hoverLive.value),
 );
+const posterSize = computed(() => posterBucketSize(props.size));
+const fallbackDataUri = computed(() => (spec.value ? bloubFallbackDataUri(spec.value, theme.value) : ""));
+
+watch(
+  [spec, theme, () => props.state, posterSize, live],
+  ([currentSpec, currentTheme, currentState, bucket, isLive]) => {
+    const req = ++posterReqId;
+    if (!currentSpec) {
+      posterSrc.value = "";
+      return;
+    }
+    const opts = { theme: currentTheme, state: currentState, size: bucket };
+    const hit = peekBloubPoster(currentSpec, opts);
+    if (hit) {
+      posterSrc.value = hit;
+      return;
+    }
+    if (isLive) return;
+    posterSrc.value = "";
+    void captureBloubPoster(currentSpec, opts)
+      .then((url) => {
+        if (req === posterReqId) posterSrc.value = url;
+      })
+      .catch(() => {
+        // Fallback SVG/color stays visible when WebGL poster capture is unavailable.
+      });
+  },
+  { immediate: true },
+);
+
+watch(live, (isLive) => {
+  if (!isLive) liveReady.value = false;
+});
 const materialValue = computed(() => {
   const current = spec.value;
   if (!current) return "flat" as const;
@@ -133,6 +171,7 @@ function requestGesture(action: ActionId) {
 
 function onRenderStatus(status: RenderStatus) {
   renderFailed.value = status === "unavailable" || status === "error";
+  liveReady.value = status === "ready";
 }
 
 watch(
@@ -222,10 +261,19 @@ defineExpose({
       :style="haloStyle"
       aria-hidden="true"
     />
+    <img
+      v-if="spec && (!live || !liveReady || renderFailed) && (posterSrc || fallbackDataUri)"
+      :src="posterSrc || fallbackDataUri"
+      alt=""
+      draggable="false"
+      class="relative z-[1] block w-full h-full object-contain pointer-events-none"
+      aria-hidden="true"
+    />
     <BloubBot
-      v-if="spec && !renderFailed"
+      v-if="spec && live && !renderFailed"
       ref="botRef"
-      class="relative z-[1] block"
+      class="z-[2] block"
+      :class="!liveReady && (posterSrc || fallbackDataUri) ? 'absolute inset-0 opacity-0' : 'relative'"
       :shape="spec.shape"
       :color="spec.color"
       :material="materialValue"
@@ -234,13 +282,13 @@ defineExpose({
       :level="playback.level"
       :theme="theme"
       :size="size"
-      :paused="!live"
-      :follow="live && interactive"
+      :paused="false"
+      :follow="interactive"
       :on-render-status="onRenderStatus"
       aria-hidden="true"
     />
     <span
-      v-else-if="spec"
+      v-else-if="spec && !posterSrc && !fallbackDataUri"
       class="relative z-[1] block w-full h-full rounded-full"
       :style="fallbackStyle"
       aria-hidden="true"

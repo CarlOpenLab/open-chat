@@ -361,12 +361,13 @@ const subtoolCountByParent = computed(() => {
   }
   return counts;
 });
+const subtoolParentIds = computed(() => new Set(subtoolCountByParent.value.keys()));
 
 function iconOf(item: TimelineItem): string {
   if (item.kind === "thought") return "lucide:brain";
   const call = item.call;
   if (call.status === "failed") return "lucide:x";
-  if (!call.parentToolCallId && isSubagentToolCall(call, new Set(subtoolCountByParent.value.keys()))) {
+  if (!call.parentToolCallId && isSubagentToolCall(call, subtoolParentIds.value)) {
     return "lucide:bot";
   }
   return (call.kind && KIND_META[call.kind]?.icon) || "lucide:wrench";
@@ -388,7 +389,7 @@ function stepOf(item: TimelineItem): TraceStepModel {
   const call = item.call;
   const kind = call.kind ?? "";
   const childCount = subtoolCountByParent.value.get(call.toolCallId) ?? 0;
-  const isSubagent = !call.parentToolCallId && isSubagentToolCall(call, new Set(subtoolCountByParent.value.keys()));
+  const isSubagent = !call.parentToolCallId && isSubagentToolCall(call, subtoolParentIds.value);
   const label = isSubagent ? "子 Agent" : KIND_META[kind]?.label;
   const path = pathOf(call);
   const status: TraceStatus | undefined =
@@ -417,9 +418,11 @@ function stepOf(item: TimelineItem): TraceStepModel {
   };
 }
 
-/** One row per step, in the order the agent ran them. */
+const bodyMounted = ref(false);
+
+/** One row per step, built lazily once the trace body is first expanded. */
 const traceSteps = computed<TraceStepModel[]>(() =>
-  singleThought.value ? [] : timelineItems.value.map(stepOf),
+  !bodyMounted.value || singleThought.value ? [] : timelineItems.value.map(stepOf),
 );
 
 // Expanded steps, mirrored from ToolTrace so artifacts load on demand.
@@ -551,6 +554,7 @@ watch([expandedKeys, allToolCalls, () => props.spaceId, () => props.sessionId], 
       :mode="props.clickMode"
       @open="emit('open')"
       @expand="onStepExpand"
+      @summary-mount="bodyMounted = true"
     >
       <template #icon>
         <ThinkingOrb :size="20" :activity="statusActivity" :paused="!isProcessing" aria-hidden="true" />

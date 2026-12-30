@@ -17,7 +17,7 @@ import {
 } from "../../../packages/claude-trajectory/src/index";
 import { api } from "../api";
 import { applyViewportScroll, nudgeWebKitPaint } from "../scrollJump";
-import { store } from "../store";
+import { ensureTrajectory, store } from "../store";
 import { trajectoryStats, type TrajectoryRecord } from "../trajectory";
 import type { ToolCall } from "../types";
 import rawLucide from "virtual:iconify-lucide";
@@ -47,6 +47,14 @@ const logMeta = ref<{ model?: string; totalCostUSD?: number; totalDuration?: num
 const liveRunning = computed(
   () => (store.activeId ? store.lives[store.activeId]?.status === "running" : false),
 );
+watch(
+  () => [props.open, store.activeId, store.activeId ? store.transcripts[store.activeId]?.version : 0] as const,
+  ([isOpen, id]) => {
+    if (isOpen && id) ensureTrajectory(id);
+  },
+  { immediate: true },
+);
+
 const liveTrajectory = computed(() =>
   store.activeId ? store.trajectories[store.activeId] ?? null : null,
 );

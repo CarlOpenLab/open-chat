@@ -1,4 +1,4 @@
-import { reactive } from "vue";
+import { markRaw, reactive } from "vue";
 import { api } from "./api";
 import { applySpace, emptySpaceTranscript, type SpaceItem, type SpaceTranscript } from "./transcript";
 import type {
@@ -115,12 +115,16 @@ export function reduceSpaceItem(events: SpaceEvent[], itemId?: string): SpaceIte
   if (itemId && tr.items.length === 1) tr.items[0].id = itemId;
   for (let i = 0; i < tr.items.length; i++) {
     const it = tr.items[i];
-    if (it.kind !== "bot_run") continue;
-    const prefix = it.id || itemId || `item-${i}`;
-    for (let j = 0; j < it.segments.length; j++) {
-      const seg = it.segments[j];
-      seg.id = `${prefix}:${seg.kind}:${j}`;
+    if (it.kind === "bot_run") {
+      const prefix = it.id || itemId || `item-${i}`;
+      for (let j = 0; j < it.segments.length; j++) {
+        const seg = it.segments[j];
+        seg.id = `${prefix}:${seg.kind}:${j}`;
+      }
     }
+    // v2 reduced items are replaced atomically on rebuild and never mutated in place;
+    // marking them raw avoids recursive Vue Proxy wrapping across large tool payloads.
+    markRaw(it);
   }
   return tr.items;
 }
@@ -138,11 +142,27 @@ export function spaceEventKey(e: SpaceEvent): string {
 }
 
 const rawEventFingerprints = new WeakMap<Map<string, SpaceEvent>, Map<string, string>>();
+const firstRawEvents = new WeakMap<Map<string, SpaceEvent>, Map<string, SpaceEvent>>();
+
+function eventFingerprint(event: SpaceEvent): string {
+  if (event.type === "message_delta" || event.type === "thought_delta") {
+    return `${event.type}\0${event.seq ?? ""}\0${event.t ?? ""}\0${event.text}`;
+  }
+  return JSON.stringify(event);
+}
 
 export function putCanonicalEvent(target: Map<string, SpaceEvent>, event: SpaceEvent): boolean {
   const key = spaceEventKey(event);
   const previous = target.get(key);
-  if (previous && event.seq !== undefined && previous.seq !== undefined) {
+  if (!previous) {
+    // First time seeing this key: cannot be a duplicate; defer JSON.stringify until a collision occurs.
+    let firsts = firstRawEvents.get(target);
+    if (!firsts) firstRawEvents.set(target, (firsts = new Map()));
+    firsts.set(key, event);
+    target.set(key, event);
+    return true;
+  }
+  if (event.seq !== undefined && previous.seq !== undefined) {
     if (event.seq < previous.seq) return false;
     // A raw frame that arrives with the seq of an already folded delta is the
     // last frame of that fold; replacing the folded text would lose the rest.
@@ -150,23 +170,29 @@ export function putCanonicalEvent(target: Map<string, SpaceEvent>, event: SpaceE
   }
   let fingerprints = rawEventFingerprints.get(target);
   if (!fingerprints) rawEventFingerprints.set(target, (fingerprints = new Map()));
-  const fingerprint = JSON.stringify(event);
+  let prevFingerprint = fingerprints.get(key);
+  if (prevFingerprint === undefined) {
+    const first = firstRawEvents.get(target)?.get(key) ?? previous;
+    prevFingerprint = eventFingerprint(first);
+    fingerprints.set(key, prevFingerprint);
+  }
+  const fingerprint = eventFingerprint(event);
   // A repeated raw frame is a no-op even though the folded delta now contains
   // more text than that individual frame.
-  if (fingerprints.get(key) === fingerprint) return false;
+  if (prevFingerprint === fingerprint) return false;
   fingerprints.set(key, fingerprint);
   // The host folds permission_resolved into the request under the same
   // eventId. Live pushes arrive as separate frames, so merge them the same way
   // instead of letting the resolution replace the request (and its options).
-  if (previous && previous.type === "permission_request" && event.type === "permission_resolved") {
+  if (previous.type === "permission_request" && event.type === "permission_resolved") {
     target.set(key, { ...previous, resolved: { optionId: event.optionId, auto: event.auto } });
     return true;
   }
-  if (previous && previous.type === "permission_resolved" && event.type === "permission_request") {
+  if (previous.type === "permission_resolved" && event.type === "permission_request") {
     target.set(key, { ...event, resolved: { optionId: previous.optionId, auto: previous.auto } });
     return true;
   }
-  if (previous && (event.type === "message_delta" || event.type === "thought_delta")) {
+  if (event.type === "message_delta" || event.type === "thought_delta") {
     const advances = event.seq === undefined || previous.seq === undefined || event.seq > previous.seq;
     if (advances) {
       const previousText = (previous as Extract<SpaceEvent, { type: "message_delta" | "thought_delta" }>).text;
@@ -175,7 +201,7 @@ export function putCanonicalEvent(target: Map<string, SpaceEvent>, event: SpaceE
       return true;
     }
   }
-  if (previous && (event.type === "tool_call" || event.type === "tool_call_update")) {
+  if (event.type === "tool_call" || event.type === "tool_call_update") {
     const previousCall = (previous as Extract<SpaceEvent, { type: "tool_call" | "tool_call_update" }>).toolCall;
     const nextCall = (event as Extract<SpaceEvent, { type: "tool_call" | "tool_call_update" }>).toolCall;
     target.set(key, { ...event, toolCall: { ...previousCall, ...nextCall } });
@@ -206,7 +232,10 @@ export class SpaceTranscriptSession {
   readonly pages = new LRUCache<string, SpaceIndexPage>(8, (_id, page) => this.evictPage(page));
   readonly shards = new LRUCache<string, SpaceShard>(256, (id) => {
     const events = this.canonical.get(id);
-    if (events) rawEventFingerprints.delete(events);
+    if (events) {
+      rawEventFingerprints.delete(events);
+      firstRawEvents.delete(events);
+    }
     this.canonical.delete(id);
     this.pushedEvents.delete(id);
     this.shardSnapshotSeq.delete(id);
@@ -244,8 +273,10 @@ export class SpaceTranscriptSession {
   private rebuild(): void {
     this.rebuildDirty = false;
     if (this.state.mode === "legacy") return;
+    const sortedIndex = [...this.summaries.values()].sort(compareSpaceItems);
     const items: SpaceItem[] = [];
-    for (const summary of [...this.summaries.values()].sort(compareSpaceItems)) {
+    const reducedItemIds = new Set<string>();
+    for (const summary of sortedIndex) {
       const shard = this.shards.peek(summary.itemId);
       if (!shard) continue;
       let reduced = this.reducedCache.get(summary.itemId);
@@ -258,15 +289,16 @@ export class SpaceTranscriptSession {
         );
         this.reducedCache.set(summary.itemId, reduced);
       }
+      reducedItemIds.add(summary.itemId);
       items.push(...reduced);
     }
     this.state.items = items;
-    this.state.index = [...this.summaries.values()].sort(compareSpaceItems);
-    this.syncLiveState();
+    this.state.index = sortedIndex;
+    this.syncLiveState(reducedItemIds);
     this.state.version++;
   }
 
-  private syncLiveState(): void {
+  private syncLiveState(reducedItemIds?: Set<string>): void {
     const permissions = new Map<string, SpacePendingPermission>();
     for (const p of this.pendingPermissions.values()) permissions.set(p.requestId, p);
     const runs = new Map<string, SpaceOpenRun>();
@@ -290,23 +322,36 @@ export class SpaceTranscriptSession {
       }
     }
     for (const [itemId, events] of this.canonical) {
-      const list = [...events.values()];
-      const runStart = list.find((e) => e.type === "bot_run_start") as Extract<SpaceEvent, { type: "bot_run_start" }> | undefined;
-      const runEnd = list.find((e) => e.type === "bot_run_end") as Extract<SpaceEvent, { type: "bot_run_end" }> | undefined;
-      if (runStart && !runEnd) {
+      // Items already reduced into this.state.items were just scanned above; only inspect unreduced canonical buffers.
+      if (reducedItemIds?.has(itemId)) continue;
+      let runStart: Extract<SpaceEvent, { type: "bot_run_start" }> | undefined;
+      let hasRunEnd = false;
+      let resolved: Set<string> | null = null;
+      let pendingReqs: Extract<SpaceEvent, { type: "permission_request" }>[] | null = null;
+      for (const event of events.values()) {
+        if (event.type === "bot_run_start") runStart = event;
+        else if (event.type === "bot_run_end") hasRunEnd = true;
+        else if (event.type === "permission_resolved") {
+          if (!resolved) resolved = new Set();
+          resolved.add(event.requestId);
+        } else if (event.type === "permission_request" && !event.resolved) {
+          if (!pendingReqs) pendingReqs = [];
+          pendingReqs.push(event);
+        }
+      }
+      if (runStart && !hasRunEnd) {
         const summary = this.summaries.get(itemId);
         runs.set(itemId, { runId: runStart.runId, botId: runStart.botId ?? summary?.botId, botName: runStart.botName ?? summary?.botName, workerId: runStart.workerId ?? summary?.workerId, instanceName: runStart.instanceName ?? summary?.instanceName, itemId, seqStart: runStart.seq ?? summary?.seqStart ?? 0, updatedAt: runStart.t ?? Date.now() });
       }
-      const resolved = new Set(list.filter((e) => e.type === "permission_resolved").map((e) => (e as Extract<SpaceEvent, { type: "permission_resolved" }>).requestId));
-      for (const event of events.values()) {
-        if (event.type !== "permission_request") continue;
-        const request = event as Extract<SpaceEvent, { type: "permission_request" }>;
-        if (request.resolved || resolved.has(request.requestId)) continue;
+      if (pendingReqs) {
         const summary = this.summaries.get(itemId);
-        permissions.set(request.requestId, {
-          requestId: request.requestId, runId: request.runId, botId: request.botId ?? summary?.botId, workerId: request.workerId ?? summary?.workerId,
-          toolCallId: request.toolCall?.toolCallId, title: request.toolCall?.title || request.toolCall?.kind, updatedAt: request.t ?? Date.now(),
-        });
+        for (const request of pendingReqs) {
+          if (resolved?.has(request.requestId)) continue;
+          permissions.set(request.requestId, {
+            requestId: request.requestId, runId: request.runId, botId: request.botId ?? summary?.botId, workerId: request.workerId ?? summary?.workerId,
+            toolCallId: request.toolCall?.toolCallId, title: request.toolCall?.title || request.toolCall?.kind, updatedAt: request.t ?? Date.now(),
+          });
+        }
       }
     }
     this.state.pendingPermissions = [...permissions.values()].sort((a, b) => a.requestId.localeCompare(b.requestId));
@@ -351,6 +396,7 @@ export class SpaceTranscriptSession {
     const newer = pushed ? [...pushed.values()].filter((event) => (event.seq ?? 0) > snapshotSeq) : [];
     events.clear();
     rawEventFingerprints.delete(events);
+    firstRawEvents.delete(events);
     for (const event of shard.events) putCanonicalEvent(events, event);
     for (const event of newer) putCanonicalEvent(events, event);
     if (pushed) {
@@ -376,7 +422,10 @@ export class SpaceTranscriptSession {
       this.summaries.delete(item.itemId);
       this.shards.delete(item.itemId);
       const events = this.canonical.get(item.itemId);
-      if (events) rawEventFingerprints.delete(events);
+      if (events) {
+        rawEventFingerprints.delete(events);
+        firstRawEvents.delete(events);
+      }
       this.canonical.delete(item.itemId);
       this.pushedEvents.delete(item.itemId);
       this.shardSnapshotSeq.delete(item.itemId);

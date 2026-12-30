@@ -54,6 +54,56 @@ const WorkspacePanel = defineSkeletonAsyncComponent(() => import("./components/W
 
 initChatTabsSync();
 
+const MAX_CACHED_CHATS = 4;
+const cachedChatIds = ref<string[]>([]);
+
+const activeChatId = computed<string | null>(() => {
+  const id = store.activeId;
+  if (!id) return null;
+  const m = store.metas[id];
+  if (!m) return null;
+  if (store.navMode === "bot") return m.botId ? id : null;
+  if (store.navMode === "chat") return !m.botId ? id : null;
+  return null;
+});
+
+watch(
+  activeChatId,
+  (id) => {
+    if (!id) return;
+    const next = cachedChatIds.value.filter((existing) => existing !== id && Boolean(store.metas[existing]));
+    next.push(id);
+    if (next.length > MAX_CACHED_CHATS) {
+      next.splice(0, next.length - MAX_CACHED_CHATS);
+    }
+    cachedChatIds.value = next;
+  },
+  { immediate: true },
+);
+
+const renderedChatIds = computed(() =>
+  cachedChatIds.value.filter((id) => Boolean(store.metas[id])),
+);
+
+const showSpaceView = computed(
+  () => store.navMode === "space" && Boolean(store.activeSpaceId && store.spaces[store.activeSpaceId]),
+);
+const showSpaceWelcome = computed(() => store.navMode === "space" && !showSpaceView.value);
+const showBotWelcome = computed(() => store.navMode === "bot" && !activeChatId.value);
+const showNewChat = computed(() => store.navMode === "chat" && !activeChatId.value);
+
+const newChatMounted = ref(showNewChat.value);
+const botWelcomeMounted = ref(showBotWelcome.value);
+const spaceWelcomeMounted = ref(showSpaceWelcome.value);
+const spaceViewMounted = ref(showSpaceView.value);
+
+watch(showNewChat, (show) => { if (show) newChatMounted.value = true; });
+watch(showBotWelcome, (show) => { if (show) botWelcomeMounted.value = true; });
+watch(showSpaceWelcome, (show) => { if (show) spaceWelcomeMounted.value = true; });
+watch(showSpaceView, (show) => { if (show) spaceViewMounted.value = true; });
+
+const hasActiveSpaceData = computed(() => Boolean(store.activeSpaceId && store.spaces[store.activeSpaceId]));
+
 const settingsMounted = ref(store.settingsOpen);
 const botsMounted = ref(store.botsOpen);
 const spaceDialogMounted = ref(store.spaceDialogOpen);
@@ -385,18 +435,54 @@ onBeforeUnmount(() => {
                 >
                   <div class="xc-stage flex-1 min-w-0 flex flex-col h-full min-h-0">
                     <ChatTabsBar v-if="store.navMode !== 'space'" />
-                    <template v-if="store.navMode === 'space'">
-                      <SpaceView v-if="store.activeSpaceId && store.spaces[store.activeSpaceId]" />
-                      <SpaceWelcome v-else />
-                    </template>
-                    <template v-else-if="store.navMode === 'bot'">
-                      <ChatView v-if="store.activeId && store.metas[store.activeId]?.botId" />
-                      <BotWelcome v-else />
-                    </template>
-                    <template v-else>
-                      <ChatView v-if="store.activeId && store.metas[store.activeId] && !store.metas[store.activeId].botId" />
-                      <NewChat v-else />
-                    </template>
+                    <div class="xc-stage-body flex-1 min-h-0 relative flex flex-col">
+                      <div
+                        v-if="spaceViewMounted && hasActiveSpaceData"
+                        class="xc-stage-pane"
+                        :class="{ 'is-hidden': !showSpaceView }"
+                        :aria-hidden="!showSpaceView ? 'true' : undefined"
+                        :inert="!showSpaceView"
+                      >
+                        <SpaceView :active="showSpaceView" />
+                      </div>
+                      <div
+                        v-if="spaceWelcomeMounted"
+                        class="xc-stage-pane"
+                        :class="{ 'is-hidden': !showSpaceWelcome }"
+                        :aria-hidden="!showSpaceWelcome ? 'true' : undefined"
+                        :inert="!showSpaceWelcome"
+                      >
+                        <SpaceWelcome :active="showSpaceWelcome" />
+                      </div>
+                      <div
+                        v-if="botWelcomeMounted"
+                        class="xc-stage-pane"
+                        :class="{ 'is-hidden': !showBotWelcome }"
+                        :aria-hidden="!showBotWelcome ? 'true' : undefined"
+                        :inert="!showBotWelcome"
+                      >
+                        <BotWelcome />
+                      </div>
+                      <div
+                        v-if="newChatMounted"
+                        class="xc-stage-pane"
+                        :class="{ 'is-hidden': !showNewChat }"
+                        :aria-hidden="!showNewChat ? 'true' : undefined"
+                        :inert="!showNewChat"
+                      >
+                        <NewChat :active="showNewChat" />
+                      </div>
+                      <div
+                        v-for="cid in renderedChatIds"
+                        :key="cid"
+                        class="xc-stage-pane"
+                        :class="{ 'is-hidden': activeChatId !== cid }"
+                        :aria-hidden="activeChatId !== cid ? 'true' : undefined"
+                        :inert="activeChatId !== cid"
+                      >
+                        <ChatView :conversation-id="cid" :active="activeChatId === cid" />
+                      </div>
+                    </div>
                   </div>
                   <WorkspacePanel
                     v-if="workspaceMounted"

@@ -14,7 +14,7 @@ import type { ItemType as ActionItemType, SenderRef } from "@antdv-next/x";
 import type { SlotConfigType } from "@antdv-next/x/dist/sender/interface";
 import { Icon } from "@iconify/vue";
 import { Checkbox, Dropdown, Image, Modal, Tooltip, message } from "antdv-next";
-import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, h, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, toRaw, watch } from "vue";
 import { api, inApp, spaceArtifactUrl } from "../api";
 import { bindAttachmentFile } from "../attachmentPreview";
 import { createSpaceMarkdownConfig } from "../markdown";
@@ -97,6 +97,8 @@ import TextBlock from "./TextBlock.vue";
 import ToolTimeline from "./ToolTimeline.vue";
 import WindowControls from "./WindowControls.vue";
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
+
 const space = computed(() => activeSpace.value!);
 const session = computed(() => activeSpaceSession.value);
 const sessionId = computed(() => store.activeSpaceSessionId ?? "");
@@ -145,6 +147,10 @@ const effectiveSpaceLayout = computed<SpaceLayoutMode>(() => {
 });
 const showBoardPane = computed(() => effectiveSpaceLayout.value === "board" || effectiveSpaceLayout.value === "split");
 const showChatPane = computed(() => effectiveSpaceLayout.value === "chat" || effectiveSpaceLayout.value === "split");
+const boardPaneMounted = ref(showBoardPane.value);
+const chatPaneMounted = ref(showChatPane.value);
+watch(showBoardPane, (show) => { if (show) boardPaneMounted.value = true; });
+watch(showChatPane, (show) => { if (show) chatPaneMounted.value = true; });
 
 function setSpaceLayoutMode(mode: SpaceLayoutMode) {
   spaceLayoutMode.value = mode;
@@ -209,6 +215,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   spaceContainerRO?.disconnect();
   spaceContainerRO = null;
+  if (scrollableRaf) {
+    cancelAnimationFrame(scrollableRaf);
+    scrollableRaf = 0;
+  }
 });
 const transcript = computed(() => activeSpaceTranscript.value);
 const transcriptState = computed(() => activeSpaceTranscriptState.value);
@@ -1672,7 +1682,10 @@ function updateRailActive() {
   }
 }
 
+let scrollableRaf = 0;
+
 function updateScrollable() {
+  if (!props.active) return;
   const vp = scroller.value?.viewportElement;
   if (!vp) {
     canScroll.value = false;
@@ -1683,17 +1696,156 @@ function updateScrollable() {
   updateRailActive();
 }
 
+function scheduleUpdateScrollable() {
+  if (!props.active || scrollableRaf) return;
+  scrollableRaf = requestAnimationFrame(() => {
+    scrollableRaf = 0;
+    updateScrollable();
+  });
+}
+
 watch(
-  () => (paged.value ? transcriptState.value?.version : transcript.value?.version),
-  () => {
-    void nextTick(() => updateScrollable());
+  () => [props.active, paged.value ? transcriptState.value?.version : transcript.value?.version] as const,
+  ([active]) => {
+    if (active) scheduleUpdateScrollable();
   },
 );
 
+const botRunDerivedCache = new WeakMap<
+  object,
+  {
+    segLen: number;
+    lastTextLen: number;
+    streaming: boolean;
+    answerText: string;
+    mentionsMe: boolean;
+    blocks: SpaceRenderBlock[];
+    actionItems: ActionItemType[];
+  }
+>();
+
+function botRunDerived(run: Extract<SpaceItem, { kind: "bot_run" }>) {
+  const raw = toRaw(run);
+  const segs = raw.segments;
+  const segLen = segs.length;
+  const lastSeg = segLen > 0 ? segs[segLen - 1] : undefined;
+  const lastTextLen = lastSeg && (lastSeg.kind === "text" || lastSeg.kind === "thought") ? lastSeg.text.length : 0;
+  const streaming = !raw.end;
+  const cached = botRunDerivedCache.get(raw);
+  if (
+    cached &&
+    cached.segLen === segLen &&
+    cached.lastTextLen === lastTextLen &&
+    cached.streaming === streaming
+  ) {
+    return cached;
+  }
+
+  const blocks: SpaceRenderBlock[] = [];
+  let buf: Segment[] = [];
+  const flushBuf = (isLast: boolean) => {
+    if (!buf.length) return;
+    blocks.push({ kind: "process", id: `proc-${buf[0].id}`, segments: buf, isLast });
+    buf = [];
+  };
+  for (let i = 0; i < segLen; i++) {
+    const seg = segs[i];
+    if (seg.kind === "thought" || seg.kind === "tools") {
+      buf.push(seg);
+    } else if (seg.kind === "text") {
+      const cleaned = cleanSegmentText(seg, streaming && i === segLen - 1);
+      if (cleaned) {
+        flushBuf(false);
+        blocks.push({ kind: "text", id: seg.id, text: cleaned, isLast: i === segLen - 1 });
+      }
+    } else if (seg.kind === "plan") {
+      if (seg.entries.length > 0) {
+        flushBuf(false);
+        blocks.push({ kind: "plan", id: seg.id, entries: seg.entries });
+      }
+    } else if (seg.kind === "permission") {
+      if (!seg.resolved) {
+        flushBuf(false);
+        blocks.push({ kind: "permission", id: seg.id, seg });
+      }
+    } else if (seg.kind === "dispatch") {
+      if (seg.dispatches.length > 0) {
+        flushBuf(false);
+        blocks.push({ kind: "dispatch", id: seg.id, dispatches: seg.dispatches });
+      }
+    } else if (seg.kind === "notice") {
+      flushBuf(false);
+      blocks.push({ kind: "notice", id: seg.id, level: seg.level, text: seg.text });
+    }
+  }
+  flushBuf(true);
+
+  const answerText = spaceBotAnswerText(raw);
+  const mentionsMeHit = Boolean(
+    answerText && /(?:^|[\s，。！？、；：(（【])@(?:你|用户)(?=$|[\s，。！？、；：)）】])/.test(answerText),
+  );
+  const actionItems: ActionItemType[] = answerText
+    ? [
+        {
+          key: "copy",
+          label: "复制回复",
+          actionRender: () => h(ActionsCopy, { text: answerText }),
+        },
+      ]
+    : [];
+
+  const next = {
+    segLen,
+    lastTextLen,
+    streaming,
+    answerText,
+    mentionsMe: mentionsMeHit,
+    blocks,
+    actionItems,
+  };
+  botRunDerivedCache.set(raw, next);
+  return next;
+}
+
+const userItemDerivedCache = new WeakMap<
+  object,
+  {
+    text: string;
+    images: Extract<Block, { type: "image" }>[];
+    links: Extract<Block, { type: "resource_link" }>[];
+    mentionParts: MentionPart[];
+    actionItems: ActionItemType[];
+  }
+>();
+
+function userItemDerived(item: Extract<SpaceItem, { kind: "user" }>) {
+  const raw = toRaw(item);
+  const cached = userItemDerivedCache.get(raw);
+  if (cached) return cached;
+  const text = userText(raw.blocks);
+  const images = raw.blocks.filter((b): b is Extract<Block, { type: "image" }> => b.type === "image");
+  const links = raw.blocks.filter((b): b is Extract<Block, { type: "resource_link" }> => b.type === "resource_link");
+  const mentionParts = text ? splitMentionParts(text, raw.mentions) : [];
+  const actionItems: ActionItemType[] = text
+    ? [
+        {
+          key: "copy",
+          label: "复制消息",
+          actionRender: () => h(ActionsCopy, { text }),
+        },
+      ]
+    : [];
+  const next = { text, images, links, mentionParts, actionItems };
+  userItemDerivedCache.set(raw, next);
+  return next;
+}
+
 function mentionsMe(run: Extract<SpaceItem, { kind: "bot_run" }>): boolean {
-  const text = spaceBotAnswerText(run);
-  if (!text) return false;
-  return /(?:^|[\s，。！？、；：(（【])@(?:你|用户)(?=$|[\s，。！？、；：)）】])/.test(text);
+  return botRunDerived(run).mentionsMe;
+}
+
+function botAnswerTextOf(run: Extract<SpaceItem, { kind: "bot_run" }>): string {
+  return botRunDerived(run).answerText;
 }
 
 function botAvatarOf(botId: string): string {
@@ -1724,48 +1876,7 @@ type SpaceRenderBlock =
   | { kind: "notice"; id: string; level: Extract<Segment, { kind: "notice" }>["level"]; text: string };
 
 function renderBlocksOf(run: Extract<SpaceItem, { kind: "bot_run" }>): SpaceRenderBlock[] {
-  const segs = run.segments;
-  const blocks: SpaceRenderBlock[] = [];
-  let buf: Segment[] = [];
-
-  const flushBuf = (isLast: boolean) => {
-    if (!buf.length) return;
-    blocks.push({ kind: "process", id: `proc-${buf[0].id}`, segments: buf, isLast });
-    buf = [];
-  };
-
-  for (let i = 0; i < segs.length; i++) {
-    const seg = segs[i];
-    if (seg.kind === "thought" || seg.kind === "tools") {
-      buf.push(seg);
-    } else if (seg.kind === "text") {
-      const cleaned = cleanSegmentText(seg, isRunStreaming(run) && i === segs.length - 1);
-      if (cleaned) {
-        flushBuf(false);
-        blocks.push({ kind: "text", id: seg.id, text: cleaned, isLast: i === segs.length - 1 });
-      }
-    } else if (seg.kind === "plan") {
-      if (seg.entries.length > 0) {
-        flushBuf(false);
-        blocks.push({ kind: "plan", id: seg.id, entries: seg.entries });
-      }
-    } else if (seg.kind === "permission") {
-      if (!seg.resolved) {
-        flushBuf(false);
-        blocks.push({ kind: "permission", id: seg.id, seg });
-      }
-    } else if (seg.kind === "dispatch") {
-      if (seg.dispatches.length > 0) {
-        flushBuf(false);
-        blocks.push({ kind: "dispatch", id: seg.id, dispatches: seg.dispatches });
-      }
-    } else if (seg.kind === "notice") {
-      flushBuf(false);
-      blocks.push({ kind: "notice", id: seg.id, level: seg.level, text: seg.text });
-    }
-  }
-  flushBuf(true);
-  return blocks;
+  return botRunDerived(run).blocks;
 }
 
 function pendingDispatchNamesOf(run: Extract<SpaceItem, { kind: "bot_run" }>): string[] | null {
@@ -1813,26 +1924,8 @@ function cleanSegmentText(seg: Extract<Segment, { kind: "text" }>, streaming = f
   return streaming ? stripStreamingSpaceDispatch(seg.text) : stripSpaceDispatchBlocks(seg.text);
 }
 
-function userActionItems(text: string): ActionItemType[] {
-  return [
-    {
-      key: "copy",
-      label: "复制消息",
-      actionRender: () => h(ActionsCopy, { text }),
-    },
-  ];
-}
-
 function botActionItems(run: Extract<SpaceItem, { kind: "bot_run" }>): ActionItemType[] {
-  const reply = spaceBotAnswerText(run);
-  if (!reply) return [];
-  return [
-    {
-      key: "copy",
-      label: "复制回复",
-      actionRender: () => h(ActionsCopy, { text: reply }),
-    },
-  ];
+  return botRunDerived(run).actionItems;
 }
 
 function dispatchRunState(runId?: string): SpaceDispatchRunState | undefined {
@@ -2530,10 +2623,14 @@ async function confirmDelete() {
       <div ref="spaceContainerRef" class="flex-1 min-h-0 min-w-0 flex relative overflow-hidden">
         <!-- First-Class Session Board Pane (BOARD.md) -->
         <div
-          v-if="showBoardPane"
+          v-if="boardPaneMounted"
           class="min-h-0 min-w-0 flex flex-col"
-          :class="showChatPane ? 'flex-none' : 'flex-1'"
-          :style="showChatPane ? { width: `${boardSplitRatio}%` } : undefined"
+          :class="[
+            !showBoardPane ? 'xc-stage-pane is-hidden' : showChatPane ? 'flex-none' : 'flex-1',
+          ]"
+          :style="showBoardPane && showChatPane ? { width: `${boardSplitRatio}%` } : undefined"
+          :aria-hidden="!showBoardPane ? 'true' : undefined"
+          :inert="!showBoardPane"
         >
           <SpaceBoardPanel
             :space-id="space.id"
@@ -2560,7 +2657,13 @@ async function confirmDelete() {
         </div>
 
         <!-- Secondary Group Chat Pane (Feed + Composer) -->
-        <div v-if="showChatPane" class="flex-1 min-h-0 min-w-0 relative flex flex-col">
+        <div
+          v-if="chatPaneMounted"
+          class="min-h-0 min-w-0 relative flex flex-col"
+          :class="showChatPane ? 'flex-1' : 'xc-stage-pane is-hidden'"
+          :aria-hidden="!showChatPane ? 'true' : undefined"
+          :inert="!showChatPane"
+        >
           <!-- Slack-style Channel Feed -->
           <div class="flex-1 min-h-0 relative flex flex-col">
         <div
@@ -2578,7 +2681,7 @@ async function confirmDelete() {
               :size="48"
               :halo="false"
               state="loading"
-              animated
+              :animated="props.active"
               interactive
             />
             <div
@@ -2610,7 +2713,7 @@ async function confirmDelete() {
               :avatars="emptyStateAvatars"
               :size="68"
               state="happy"
-              animated
+              :animated="props.active"
               interactive
               class="shadow-card"
             />
@@ -2636,7 +2739,7 @@ async function confirmDelete() {
           @pointerdown.capture="onScrollerPointerDown"
           @keydown.capture="onScrollerKeyDown"
           @update:follow="onFollowUpdate"
-          @scroll="updateScrollable"
+          @scroll="scheduleUpdateScrollable"
           @load-older="loadSpaceOlder(space.id, sessionId)"
           @visible-items="ensureVisibleItems"
         >
@@ -2739,7 +2842,7 @@ async function confirmDelete() {
                   variant="filled"
                   shape="corner"
                   class="xc-user-bubble w-full"
-                  :content="userText(item.blocks) || ' '"
+                  :content="userItemDerived(item).text || ' '"
                 >
                   <template #avatar>
                     <div class="mt-[5px] w-8 h-8 rounded-full inline-flex items-center justify-center overflow-hidden flex-none bg-surface glass-sm border border-solid border-line-strong shadow-card text-ink-2">
@@ -2751,22 +2854,22 @@ async function confirmDelete() {
                   <template #content>
                     <div class="flex flex-col gap-2">
                       <div
-                        v-if="item.blocks.some((b) => b.type === 'image')"
+                        v-if="userItemDerived(item).images.length > 0"
                         class="xc-turn-imgs flex gap-[6px] flex-wrap justify-start"
                       >
                         <Image
-                          v-for="(img, imgIdx) in item.blocks.filter((b): b is Extract<Block, { type: 'image' }> => b.type === 'image')"
+                          v-for="(img, imgIdx) in userItemDerived(item).images"
                           :key="imgIdx"
                           :src="imageSrc(img)"
                           alt="附件图片"
                         />
                       </div>
                       <div
-                        v-if="item.blocks.some((b) => b.type === 'resource_link')"
+                        v-if="userItemDerived(item).links.length > 0"
                         class="flex gap-[6px] flex-wrap justify-start"
                       >
                         <FileCard
-                          v-for="(l, linkIdx) in item.blocks.filter((b): b is Extract<Block, { type: 'resource_link' }> => b.type === 'resource_link')"
+                          v-for="(l, linkIdx) in userItemDerived(item).links"
                           :key="linkIdx"
                           :name="l.name"
                           :byte="l.size"
@@ -2774,8 +2877,8 @@ async function confirmDelete() {
                           class="max-w-[240px]"
                         />
                       </div>
-                      <div v-if="userText(item.blocks)" class="user-text whitespace-pre-wrap break-words">
-                        <template v-for="(part, pi) in splitMentionParts(userText(item.blocks), item.mentions)" :key="pi">
+                      <div v-if="userItemDerived(item).text" class="user-text whitespace-pre-wrap break-words">
+                        <template v-for="(part, pi) in userItemDerived(item).mentionParts" :key="pi">
                           <button
                             v-if="part.botName"
                             type="button"
@@ -2788,10 +2891,10 @@ async function confirmDelete() {
                     </div>
                   </template>
 
-                  <template v-if="userText(item.blocks)" #footer>
+                  <template v-if="userItemDerived(item).text" #footer>
                     <div class="flex items-center justify-end gap-1.5 h-[26px] opacity-0 group-hover/msg:opacity-100">
                       <span class="text-[11px] font-mono text-ink-3">{{ timeOnlyText(item.t) }}</span>
-                      <Actions :items="userActionItems(userText(item.blocks))" variant="borderless" class="xc-actions" />
+                      <Actions :items="userItemDerived(item).actionItems" variant="borderless" class="xc-actions" />
                     </div>
                   </template>
                 </Bubble>
@@ -2807,7 +2910,7 @@ async function confirmDelete() {
                   placement="start"
                   variant="borderless"
                   class="xc-agent-bubble w-full"
-                  :content="spaceBotAnswerText(item) || ' '"
+                  :content="botAnswerTextOf(item) || ' '"
                 >
                   <template #avatar>
                     <div class="relative w-8 h-8 flex-none">
@@ -2822,7 +2925,7 @@ async function confirmDelete() {
                               ? 'sad'
                               : 'idle'
                         "
-                        :animated="isRunStreaming(item)"
+                        :animated="props.active && isRunStreaming(item)"
                         :halo="false"
                         interactive
                       />

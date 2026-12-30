@@ -718,7 +718,33 @@ function onTreeNodeDblClick(_e: MouseEvent, node: { key?: string | number; isLea
   openEditorFile(filesCwd.value, relPath, { pin: true });
 }
 
-async function loadTree() {
+const TREE_CACHE_TTL_MS = 30_000;
+const TREE_CACHE_MAX = 8;
+const treeCache = new Map<string, { nodes: WorkspaceNode[]; at: number }>();
+
+function treeCacheKey(cwd: string, metaScope: boolean, sessionScope: boolean): string {
+  return `${cwd}\0${metaScope ? "meta" : sessionScope ? "session" : "ws"}`;
+}
+
+function readTreeCache(key: string): { nodes: WorkspaceNode[]; at: number } | undefined {
+  const hit = treeCache.get(key);
+  if (!hit) return undefined;
+  treeCache.delete(key);
+  treeCache.set(key, hit);
+  return hit;
+}
+
+function writeTreeCache(key: string, nodes: WorkspaceNode[]) {
+  treeCache.delete(key);
+  treeCache.set(key, { nodes, at: Date.now() });
+  while (treeCache.size > TREE_CACHE_MAX) {
+    const oldest = treeCache.keys().next().value;
+    if (oldest === undefined) break;
+    treeCache.delete(oldest);
+  }
+}
+
+async function loadTree(opts?: { force?: boolean }) {
   const targetCwd = filesCwd.value;
   const metaScope = isSpaceMetaScope.value;
   const sessionScope = isSpaceSessionScope.value;
@@ -726,13 +752,24 @@ async function loadTree() {
     tree.value = [];
     return;
   }
-  loadingTree.value = true;
+  const cacheKey = treeCacheKey(targetCwd, metaScope, sessionScope);
+  const cached = opts?.force === false ? readTreeCache(cacheKey) : undefined;
+  if (cached) {
+    tree.value = cached.nodes;
+    treeError.value = "";
+    if (Date.now() - cached.at < TREE_CACHE_TTL_MS) {
+      void loadExpandedTruncatedDirs();
+      return;
+    }
+  }
+  loadingTree.value = !cached;
   treeError.value = "";
   try {
     const nodes = await api.workspaceTree(targetCwd);
     if (filesCwd.value !== targetCwd) return;
+    let filtered: WorkspaceNode[];
     if (metaScope) {
-      tree.value = nodes.filter((n) => {
+      filtered = nodes.filter((n) => {
         if (SPACE_META_HIDDEN.has(n.title)) return false;
         // Hide empty legacy space-level workspace/ folders, keeping non-empty legacy files accessible.
         if (n.title === "workspace" && nodeIsDir(n) && !n.truncated && (!n.children || n.children.length === 0)) {
@@ -741,15 +778,17 @@ async function loadTree() {
         return true;
       });
     } else if (sessionScope) {
-      tree.value = nodes.filter((n) => !SPACE_SESSION_HIDDEN.has(n.title));
+      filtered = nodes.filter((n) => !SPACE_SESSION_HIDDEN.has(n.title));
     } else {
-      tree.value = nodes;
+      filtered = nodes;
     }
+    tree.value = filtered;
+    writeTreeCache(cacheKey, filtered);
     void loadExpandedTruncatedDirs();
   } catch (e) {
     if (filesCwd.value !== targetCwd) return;
     treeError.value = e instanceof Error ? e.message : String(e);
-    tree.value = [];
+    if (!cached) tree.value = [];
   } finally {
     loadingTree.value = false;
   }
@@ -814,10 +853,11 @@ watch(
       selectedKeys.value = [];
       expandedKeys.value = [];
       filterText.value = "";
-      tree.value = [];
+      const cached = cwd ? readTreeCache(treeCacheKey(cwd, isSpaceMetaScope.value, isSpaceSessionScope.value)) : undefined;
+      tree.value = cached ? cached.nodes : [];
     }
     if (open && (tabKind === "files" || tabKind === "new") && (cwdChanged || tree.value.length === 0)) {
-      void loadTree();
+      void loadTree({ force: false });
     }
   },
   { immediate: true },
