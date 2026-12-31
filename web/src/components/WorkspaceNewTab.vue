@@ -2,6 +2,7 @@
 import { Icon } from "@iconify/vue";
 import { computed, nextTick, ref, watch } from "vue";
 import { renderFileIcon } from "../fileIcons";
+import { enabledWorkspaceTabs } from "../plugin/registry";
 import { btwAvailable, globalNotifCount, globalRunningCount, isMac, store } from "../store";
 import type { WorkspaceNode } from "../types";
 import { folderLabelFor, workspaceTabs, type SingletonPanelTabKind } from "../workspaceTabs";
@@ -16,6 +17,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openTool: [kind: SingletonPanelTabKind];
+  openPluginTab: [pluginId: string, tabId: string, title?: string, icon?: string];
   openTerminal: [];
   openFile: [relPath: string];
   ensureTree: [];
@@ -232,6 +234,15 @@ const cards = computed<LauncherCard[]>(() => {
       icon: "lucide:message-circle-more",
       hint: "完整上下文 · 不落会话",
       onClick: () => emit("openTool", "btw"),
+    });
+  }
+  for (const pt of enabledWorkspaceTabs.value) {
+    list.push({
+      key: `plugin:${pt.pluginId}:${pt.id}`,
+      label: pt.title,
+      icon: pt.icon || "lucide:puzzle",
+      hint: "插件面板",
+      onClick: () => emit("openPluginTab", pt.pluginId, pt.id, pt.title, pt.icon),
     });
   }
   return list;

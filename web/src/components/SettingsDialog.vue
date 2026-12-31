@@ -43,6 +43,9 @@ import RemoteSettingsPane from "./RemoteSettingsPane.vue";
 import TerminalSettingsPane from "./TerminalSettingsPane.vue";
 import TransferPane from "./TransferPane.vue";
 import VaneLogo from "./VaneLogo.vue";
+import PluginManagerPane from "../plugin/PluginManagerPane.vue";
+import PluginSlot from "../plugin/PluginSlot.vue";
+import { enabledSettingsTabs } from "../plugin/registry";
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ "update:open": [boolean] }>();
@@ -926,6 +929,7 @@ const navGroups = [
       { key: "notify", label: "通知", desc: "站内提醒与系统通知", icon: BellOutlined },
       { key: "remote", label: "远程控制", desc: "端到端加密远程访问与配对", icon: CloudServerOutlined },
       { key: "agent-access", label: "Agent 接入", desc: "外部任务接入与凭证管理", icon: KeyOutlined, desktopLocalOnly: true },
+      { key: "plugins", label: "插件", desc: "管理内建与外部插件的启停与配置", icon: AppstoreOutlined },
       { key: "about", label: "关于", desc: "版本与软件更新", icon: InfoCircleOutlined },
     ],
   },
@@ -933,12 +937,29 @@ const navGroups = [
 
 const showAgentAccessTab = computed(() => isLocalDesktopAgentAdminAvailable());
 
-const visibleNavGroups = computed(() =>
-  navGroups.map((g) => ({
+const visibleNavGroups = computed(() => {
+  const base = navGroups.map((g) => ({
     ...g,
     items: g.items.filter((item) => !("desktopLocalOnly" in item && item.desktopLocalOnly) || showAgentAccessTab.value),
-  })),
-);
+  }));
+  if (enabledSettingsTabs.value.length > 0) {
+    base.push({
+      label: "插件扩展",
+      items: enabledSettingsTabs.value.map((pt) => ({
+        key: `plugin:${pt.pluginId}:${pt.id}`,
+        label: pt.title,
+        desc: pt.description || "插件设置",
+        icon: ApiOutlined,
+      })),
+    });
+  }
+  return base;
+});
+
+const activePluginSettingsTab = computed(() => {
+  if (!tab.value.startsWith("plugin:")) return null;
+  return enabledSettingsTabs.value.find((pt) => `plugin:${pt.pluginId}:${pt.id}` === tab.value) ?? null;
+});
 
 watch(showAgentAccessTab, (visible) => {
   if (!visible && tab.value === "agent-access") {
@@ -2002,6 +2023,12 @@ const activeNav = computed(() => {
           <TerminalSettingsPane v-else-if="tab === 'terminal' && local" :local="local" />
           <RemoteSettingsPane v-else-if="tab === 'remote' && local" :local="local" />
           <AgentAccessSettingsPane v-else-if="tab === 'agent-access' && showAgentAccessTab" />
+          <PluginManagerPane v-else-if="tab === 'plugins'" />
+          <PluginSlot
+            v-else-if="activePluginSettingsTab"
+            :plugin-id="activePluginSettingsTab.pluginId"
+            :component="activePluginSettingsTab.component"
+          />
           <TransferPane v-else-if="tab === 'transfer'" />
           <div v-else-if="!local" class="flex flex-col gap-4 py-1">
             <Skeleton active :title="{ width: '32%' }" :paragraph="{ rows: 3, width: ['90%', '76%', '62%'] }" />
@@ -2009,7 +2036,7 @@ const activeNav = computed(() => {
           </div>
         </div>
 
-        <footer v-if="tab !== 'transfer' && tab !== 'agent-access'" class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">
+        <footer v-if="tab !== 'transfer' && tab !== 'agent-access' && tab !== 'plugins' && !activePluginSettingsTab" class="flex-none px-5 py-3 border-0 border-t border-solid border-line flex items-center justify-end gap-2 bg-modal">
           <Button size="small" @click="emit('update:open', false)">取消</Button>
           <Button size="small" type="primary" :loading="saving" @click="save">保存</Button>
         </footer>

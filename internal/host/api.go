@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/antdv-next/x-chat/internal/plugin"
 	"github.com/klauspost/compress/zstd"
 )
 
@@ -87,6 +88,7 @@ func (a *API) Bootstrap() Bootstrap {
 		Spaces:             spaces,
 		Schedules:          schedules,
 		PendingPermissions: h.listPendingPermissions(),
+		Plugins:            h.listPlugins(),
 		NodeVersion:        nodeVersion,
 		NodeError:          nodeErr,
 	}
@@ -283,6 +285,12 @@ func (a *API) Create(agentID, cwd string) (Meta, error) {
 		return Meta{}, err
 	}
 	go func() { _, _ = a.h.connect(context.Background(), m.ID) }()
+	a.h.dispatchPluginHook(context.Background(), &plugin.HookEvent{
+		Topic:          plugin.HookConversationCreated,
+		ConversationID: m.ID,
+		AgentID:        m.AgentID,
+		Cwd:            m.Cwd,
+	})
 	return m, nil
 }
 
@@ -787,6 +795,10 @@ func (a *API) Delete(id string) error {
 		return err
 	}
 	a.h.remove(id)
+	a.h.dispatchPluginHook(context.Background(), &plugin.HookEvent{
+		Topic:          plugin.HookConversationDeleted,
+		ConversationID: id,
+	})
 	return nil
 }
 
@@ -1027,6 +1039,7 @@ func (a *API) SaveSettings(s Settings) (Settings, error) {
 		}()
 	}
 	h.opts.Push(Push{Kind: "settings", Settings: &s})
+	h.dispatchPluginHook(context.Background(), &plugin.HookEvent{Topic: plugin.HookSettingsChanged})
 	return s, nil
 }
 

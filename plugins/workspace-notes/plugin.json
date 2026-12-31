@@ -1,0 +1,57 @@
+{
+  "id": "workspace-notes",
+  "name": "工作区便签",
+  "version": "0.1.0",
+  "description": "按工作目录管理便签与待办，支持 /note 快捷记录、会话卡片回放以及自动注入置顶便签到 Agent 上下文。",
+  "author": "open-chat",
+  "source": "builtin",
+  "defaultEnabled": true,
+  "permissions": [
+    "storage",
+    "rpc",
+    "hooks.turn",
+    "conversation.card"
+  ],
+  "contributes": {
+    "navViews": [
+      {
+        "id": "notes",
+        "title": "工作区便签",
+        "icon": "lucide:sticky-note",
+        "order": 10
+      }
+    ],
+    "workspaceTabs": [
+      {
+        "id": "panel",
+        "title": "便签",
+        "icon": "lucide:sticky-note"
+      }
+    ],
+    "slashCommands": [
+      {
+        "name": "note",
+        "description": "保存一条便签到当前工作区并在对话中生成卡片",
+        "placeholder": "/note 记录待办或上下文要点"
+      }
+    ],
+    "settingsTab": false
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "injectPinnedIntoPrompt": {
+        "type": "boolean",
+        "title": "自动注入置顶便签到 Agent 提示词",
+        "description": "发送消息时自动把当前工作目录的置顶便签作为背景上下文附带给 Agent",
+        "default": false
+      },
+      "maxNotesPerWorkspace": {
+        "type": "number",
+        "title": "单工作区最大便签数",
+        "description": "防止便签无限增长（默认 100）",
+        "default": 100
+      }
+    }
+  }
+}

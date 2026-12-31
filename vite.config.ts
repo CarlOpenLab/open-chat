@@ -1,13 +1,14 @@
 import { defineConfig, type Plugin } from "vitest/config";
 import vue from "@vitejs/plugin-vue";
 import UnoCSS from "unocss/vite";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { extname, join, resolve } from "node:path";
 
 const require = createRequire(import.meta.url);
 const outDir = resolve(__dirname, "internal/webdist/dist");
 const webSrcDir = resolve(__dirname, "web/src");
+const pluginsDir = resolve(__dirname, "plugins");
 
 type IconifyData = {
   prefix: string;
@@ -41,9 +42,10 @@ function subsetIconifyCollection(pkgJsonPath: string, names: Iterable<string>): 
   return out;
 }
 
-function collectLucideNames(dir: string): Set<string> {
+function collectLucideNames(...dirs: string[]): Set<string> {
   const names = new Set<string>();
   const walk = (cur: string) => {
+    if (!existsSync(cur)) return;
     for (const ent of readdirSync(cur, { withFileTypes: true })) {
       const full = join(cur, ent.name);
       if (ent.isDirectory()) {
@@ -60,7 +62,7 @@ function collectLucideNames(dir: string): Set<string> {
       }
     }
   };
-  walk(dir);
+  for (const d of dirs) walk(d);
   return names;
 }
 
@@ -90,7 +92,7 @@ function iconifySubsetPlugin(): Plugin {
     },
     load(id) {
       if (id === RESOLVED_LUCIDE) {
-        const subset = subsetIconifyCollection("@iconify-json/lucide/icons.json", collectLucideNames(webSrcDir));
+        const subset = subsetIconifyCollection("@iconify-json/lucide/icons.json", collectLucideNames(webSrcDir, pluginsDir));
         return `export default ${JSON.stringify(subset)};`;
       }
       if (id === RESOLVED_CATPPUCCIN) {
@@ -143,7 +145,7 @@ export default defineConfig({
     proxy: { "/api": { target: "http://127.0.0.1:4311", changeOrigin: true } },
   },
   test: {
-    include: ["src/**/*.test.ts", "../packages/*/src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "../packages/*/src/**/*.test.ts", "../plugins/*/frontend/**/*.test.ts"],
   },
   build: {
     outDir,

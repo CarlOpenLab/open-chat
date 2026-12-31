@@ -18,6 +18,8 @@ import NewChat from "./components/NewChat.vue";
 import RemotePairToast from "./components/RemotePairToast.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
 import SplashLogo from "./components/SplashLogo.vue";
+import PluginSlot from "./plugin/PluginSlot.vue";
+import { findNavView, pluginState } from "./plugin/registry";
 import { api, inApp } from "./api";
 import { openEditRemoteHost, remoteState } from "./remote/hosts";
 import {
@@ -91,6 +93,11 @@ const showSpaceView = computed(
 const showSpaceWelcome = computed(() => store.navMode === "space" && !showSpaceView.value);
 const showBotWelcome = computed(() => store.navMode === "bot" && !activeChatId.value);
 const showNewChat = computed(() => store.navMode === "chat" && !activeChatId.value);
+const activePluginNavView = computed(() => {
+  if (store.navMode !== "plugin" || !pluginState.activePluginView) return null;
+  return findNavView(pluginState.activePluginView.pluginId, pluginState.activePluginView.viewId);
+});
+const showPluginView = computed(() => store.navMode === "plugin" && Boolean(activePluginNavView.value));
 
 const newChatMounted = ref(showNewChat.value);
 const botWelcomeMounted = ref(showBotWelcome.value);
@@ -434,8 +441,18 @@ onBeforeUnmount(() => {
                   :inert="isMobile && !store.sidebarCollapsed"
                 >
                   <div class="xc-stage flex-1 min-w-0 flex flex-col h-full min-h-0">
-                    <ChatTabsBar v-if="store.navMode !== 'space'" />
+                    <ChatTabsBar v-if="store.navMode !== 'space' && store.navMode !== 'plugin'" />
                     <div class="xc-stage-body flex-1 min-h-0 relative flex flex-col">
+                      <div
+                        v-if="showPluginView && activePluginNavView"
+                        class="xc-stage-pane"
+                      >
+                        <PluginSlot
+                          :key="`${activePluginNavView.pluginId}:${activePluginNavView.id}`"
+                          :plugin-id="activePluginNavView.pluginId"
+                          :component="activePluginNavView.component"
+                        />
+                      </div>
                       <div
                         v-if="spaceViewMounted && hasActiveSpaceData"
                         class="xc-stage-pane"

@@ -17,6 +17,9 @@
     "web/src/**/*.ts",
     "web/src/**/*.vue",
     "web/src/**/*.d.ts",
-    "packages/*/src/**/*.ts"
+    "packages/*/src/**/*.ts",
+    "plugins/*.ts",
+    "plugins/*/frontend/**/*.ts",
+    "plugins/*/frontend/**/*.vue"
   ]
 }

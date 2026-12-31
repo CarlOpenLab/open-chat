@@ -5,6 +5,8 @@ type SlotConfigType = NonNullable<SenderProps["slotConfig"]>[number];
 import { CopyOutlined, DeleteOutlined } from "@antdv-next/icons";
 import { Checkbox, Dropdown, Input, Modal, Popover, Select, Tooltip, message } from "antdv-next";
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type VNode } from "vue";
+import PluginSlot from "../plugin/PluginSlot.vue";
+import { enabledComposerToolbarItems, enabledSlashCommands, findSlashCommand } from "../plugin/registry";
 import { api } from "../api";
 import { bindAttachmentFile } from "../attachmentPreview";
 import { effortTierOf, findThoughtOption, flattenThoughtOptions, resolveThoughtOption, type EffortKey } from "../modelOptions";
@@ -585,6 +587,17 @@ const allSkills = computed<SkillEntry[]>(() => {
     byName.set(k, entry);
     out.push(entry);
   }
+  for (const pc of enabledSlashCommands.value) {
+    const k = pc.name.toLowerCase();
+    if (byName.has(k)) continue;
+    const entry: SkillEntry = {
+      name: pc.name,
+      description: pc.description || `插件命令 (${pc.pluginId})`,
+      kind: "command",
+    };
+    byName.set(k, entry);
+    out.push(entry);
+  }
   return out;
 });
 
@@ -998,11 +1011,50 @@ function submit(msgFromSender?: string) {
     typeof msgFromSender === "string"
       ? msgFromSender
       : (editorVal?.value ?? props.value);
-  const text = rawText.trim();
+  let text = rawText.trim();
   const hasSkills =
     selectedSkillNames.value.length > 0 ||
     (editorVal?.slotConfig?.some((s) => s.type === "custom") ?? false);
   if (!text && !hasSkills && attached.value.length === 0) return;
+
+  // Intercept plugin slash commands (/cmd args...) before sending to the ACP agent.
+  if (text.startsWith("/")) {
+    const m = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(text);
+    const cmd = m ? findSlashCommand(m[1]) : null;
+    if (cmd) {
+      const cmdArgs = (m?.[2] ?? "").trim();
+      void Promise.resolve(
+        cmd.execute({
+          command: cmd.name,
+          args: cmdArgs,
+          rawText: text,
+          conversationId: store.activeId,
+          cwd: props.cwd,
+        }),
+      )
+        .then((res) => {
+          if (res?.replacePrompt) {
+            const blocks: Block[] = [{ type: "text", text: res.replacePrompt }, ...attached.value];
+            if (running.value) emit("enqueue", blocks);
+            else emit("send", blocks);
+          }
+          if (!res || res.handled !== false || res.clearInput || res.replacePrompt) {
+            attached.value = [];
+            slashQuery.value = null;
+            slashDismissed.value = false;
+            lastEditorValue = "";
+            liveSlots.value = [];
+            draftSlots.value = [];
+            emit("update:value", "");
+            senderRef.value?.clear?.();
+          }
+        })
+        .catch((err) => {
+          message.error(err instanceof Error ? err.message : String(err));
+        });
+      return;
+    }
+  }
   const blocks: Block[] = [];
   if (text) blocks.push({ type: "text", text });
   for (const a of attached.value) blocks.push(a);
@@ -1874,6 +1926,17 @@ defineExpose({ addFiles });
       </template>
 
       <slot name="bar-extra" :is-git-repo="isGitRepo" :current-branch="currentBranch" :branches="branches" />
+
+      <template v-if="enabledComposerToolbarItems.length > 0">
+        <span class="w-[1px] h-3 bg-line-strong mx-[2px] flex-none" />
+        <PluginSlot
+          v-for="item in enabledComposerToolbarItems"
+          :key="`${item.pluginId}:${item.id}`"
+          :plugin-id="item.pluginId"
+          :component="item.component"
+          :component-props="{ cwd: props.cwd, conversationId: store.activeId, running }"
+        />
+      </template>
     </div>
 
     <Modal

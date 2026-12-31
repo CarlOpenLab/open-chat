@@ -23,6 +23,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/antdv-next/x-chat/internal/plugin"
 )
 
 // Options configure a Host.
@@ -49,6 +51,8 @@ type Options struct {
 	HasMainWindow        func() bool
 	SetEditorAlwaysOnTop func(bool) error
 	SetEditorDirty       func(bool) error
+	// Built-in Go plugins registered on Host startup.
+	Plugins []plugin.Plugin
 }
 
 // Host owns the conversations and the sidecar.
@@ -147,6 +151,7 @@ type Host struct {
 	agentAccess  *AgentAccessManager
 	agentGateway *AgentGateway
 	taskStore    *TaskStore
+	plugins      *plugin.Manager
 	// Optional hook installed by TaskStore (PR 2) so API.Delete blocks deleting
 	// a task conversation while its external task is non-terminal.
 	isExternalTaskNonTerminal func(taskID string) bool
@@ -407,6 +412,7 @@ func New(opts Options) (*Host, error) {
 	}
 	h.scheduler.Start()
 	h.startSpaceSweeper()
+	h.initPlugins(opts.Plugins)
 	// Resolve the login environment and warm the sidecar up in the
 	// background, so the first conversation doesn't wait for either.
 	go func() {
@@ -527,6 +533,10 @@ func (h *Host) Close() {
 	h.spaceMu.Unlock()
 	if h.scheduler != nil {
 		h.scheduler.Stop()
+	}
+	if h.plugins != nil {
+		h.dispatchPluginHook(context.Background(), &plugin.HookEvent{Topic: plugin.HookAppShutdown})
+		h.plugins.Close(context.Background())
 	}
 	if h.agentAccess != nil {
 		h.agentAccess.Close()
@@ -752,6 +762,7 @@ func (h *Host) agents() []AgentInfo {
 		a.Available = a.Resolved != ""
 		out = append(out, a)
 	}
+	out = h.appendPluginAgents(env, out)
 	return out
 }
 
@@ -1387,6 +1398,9 @@ func (h *Host) open(ctx context.Context, m Meta) (LiveState, string, error) {
 	if m.AcpSessionID != "" {
 		params["resumeId"] = m.AcpSessionID
 	}
+	if mcpServers := h.pluginMCPServers(); len(mcpServers) > 0 {
+		params["mcpServers"] = mcpServers
+	}
 	if err := sc.call(ctx, "open", params, &res); err != nil {
 		return LiveState{}, "", friendlyError(a, err)
 	}
@@ -1817,6 +1831,23 @@ func (h *Host) sendWithKeyInternal(ctx context.Context, id string, blocks []Bloc
 	if m.Ephemeral {
 		wireBlocks = btwWireBlocks(m, blocks)
 	}
+	if h.plugins != nil {
+		hookEv := &plugin.HookEvent{
+			Topic:          plugin.HookTurnBeforeSend,
+			ConversationID: id,
+			AgentID:        m.AgentID,
+			Cwd:            m.Cwd,
+		}
+		h.dispatchPluginHook(ctx, hookEv)
+		if len(hookEv.ExtraBlocks) > 0 {
+			wireBlocks = append([]Block(nil), wireBlocks...)
+			for _, eb := range hookEv.ExtraBlocks {
+				if strings.TrimSpace(eb.Text) != "" {
+					wireBlocks = append(wireBlocks, Block{"type": "text", "text": eb.Text})
+				}
+			}
+		}
+	}
 	text := ""
 	for _, b := range blocks {
 		if b["type"] == "text" {
@@ -1953,6 +1984,16 @@ func (h *Host) finishTurn(id string, e Event) {
 		e["usage"] = turnUsage
 	}
 	h.emit(id, e)
+	if h.plugins != nil {
+		m, _ := h.store.meta(id)
+		go h.dispatchPluginHook(context.Background(), &plugin.HookEvent{
+			Topic:          plugin.HookTurnCompleted,
+			ConversationID: id,
+			AgentID:        m.AgentID,
+			Cwd:            m.Cwd,
+			Payload:        map[string]any{"stopReason": stopReason},
+		})
+	}
 	h.store.update(id, func(mm *Meta) {
 		mm.UpdatedAt = now()
 		if forced {

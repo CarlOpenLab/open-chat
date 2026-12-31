@@ -32,6 +32,7 @@ import type {
   GitInfo,
   LiveState,
   Meta,
+  PluginInfo,
   Push,
   PushReplayResult,
   RemoteStatus,
@@ -111,6 +112,13 @@ export const api = {
   refresh: () => call<Bootstrap>("Refresh"),
   replayPushes: (afterSeq: number, pushEpoch = "") => call<PushReplayResult>("ReplayPushes", afterSeq, pushEpoch),
   agents: () => call<AgentInfo[]>("Agents"),
+  listPlugins: () => call<PluginInfo[]>("ListPlugins"),
+  setPluginEnabled: (id: string, enabled: boolean) => call<PluginInfo>("SetPluginEnabled", id, enabled),
+  getPluginConfig: (id: string) => call<Record<string, unknown>>("GetPluginConfig", id),
+  savePluginConfig: (id: string, cfg: Record<string, unknown>) =>
+    call<Record<string, unknown>>("SavePluginConfig", id, cfg),
+  pluginCall: <T = unknown>(pluginId: string, method: string, params: unknown = {}) =>
+    call<T>("PluginCall", pluginId, method, params),
   inspectAgentUpdates: (opts: AgentUpdateOptions = {}) => call<AgentUpdateReport>("InspectAgentUpdates", opts),
   upgradeAgents: (opts: AgentUpdateOptions = {}) => call<AgentUpdateReport>("UpgradeAgents", opts),
   installAgent: (agentId: string, channel: AgentUpdateChannel) => call<AgentUpdateResult>("InstallAgent", agentId, channel),

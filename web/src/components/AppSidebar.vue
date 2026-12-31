@@ -49,6 +49,7 @@ import {
   selectSpaceSession,
   setArchived,
   setNavMode,
+  openPluginView,
   setProjectSort,
   setUserAvatar,
   sortedMetas,
@@ -59,6 +60,7 @@ import {
   type NavMode,
   type ProjectSort,
 } from "../store";
+import { enabledNavViews, pluginState } from "../plugin/registry";
 import { stateForLiveStatus } from "../botAvatar";
 import { TOOL_KIND_META, activeToolCall, toolKindMeta } from "../toolKinds";
 import type { Meta, Space, SpaceSession } from "../types";
@@ -1887,11 +1889,17 @@ watch([showArchivedBots, showArchivedSpaces], () => {
   if (selecting.value) exitSelectMode();
 });
 
-const navTabs: { mode: NavMode; icon: string; label: string }[] = [
-  { mode: "chat", icon: "lucide:messages-circle", label: "普通对话" },
-  { mode: "bot", icon: "lucide:bot", label: "AI Bot" },
-  { mode: "space", icon: "lucide:atom", label: "协作空间" },
-];
+const navTabs = computed<{ mode: NavMode; icon: string; label: string }[]>(() => {
+  const base: { mode: NavMode; icon: string; label: string }[] = [
+    { mode: "chat", icon: "lucide:messages-circle", label: "普通对话" },
+    { mode: "bot", icon: "lucide:bot", label: "AI Bot" },
+    { mode: "space", icon: "lucide:atom", label: "协作空间" },
+  ];
+  if (enabledNavViews.value.length > 0) {
+    base.push({ mode: "plugin", icon: "lucide:puzzle", label: "插件工作台" });
+  }
+  return base;
+});
 
 // Aggregated cross-mode badges for top mode switcher icons
 const anyBotsStatus = computed<"need" | "run" | null>(() => {
@@ -2833,7 +2841,7 @@ const commandActions = computed<CommandMenuItem[]>(() => {
     group: "操作",
     onSelect: toggleTheme,
   });
-  for (const tab of navTabs) {
+  for (const tab of navTabs.value) {
     if (tab.mode === store.navMode) continue;
     out.push({
       value: `act:mode-${tab.mode}`,
@@ -3379,7 +3387,7 @@ watch(
     </template>
 
     <!-- ==================== MODE 3: SPACE (协作空间) PANEL ==================== -->
-    <template v-else>
+    <template v-else-if="store.navMode === 'space'">
       <div class="px-[10px] pt-[2px] pb-2 flex flex-col gap-[6px]">
         <button
           type="button"
@@ -3632,6 +3640,50 @@ watch(
         </div>
         </div>
 
+      </div>
+    </template>
+
+    <!-- ==================== MODE 4: PLUGIN (插件工作台) ==================== -->
+    <template v-else-if="store.navMode === 'plugin'">
+      <div class="flex-1 min-h-0 overflow-y-auto px-[10px] py-[6px] flex flex-col gap-1">
+        <div class="px-2 py-1 flex items-center justify-between text-[11px] font-medium text-ink-3">
+          <span>插件视图</span>
+          <button
+            type="button"
+            class="border-0 bg-transparent text-ink-3 hover:text-ink text-[11px] cursor-pointer px-1 py-0.5 rounded"
+            @click="store.settingsTab = 'plugins'; store.settingsOpen = true"
+          >
+            管理
+          </button>
+        </div>
+        <button
+          v-for="view in enabledNavViews"
+          :key="`${view.pluginId}:${view.id}`"
+          type="button"
+          class="w-full flex items-center gap-2 px-2.5 py-2 rounded-[9px] border border-solid text-left text-[12.5px] cursor-pointer transition-colors duration-140"
+          :class="
+            pluginState.activePluginView?.pluginId === view.pluginId && pluginState.activePluginView?.viewId === view.id
+              ? 'bg-active border-line text-ink fw-580'
+              : 'bg-transparent border-transparent text-ink-2 hover:bg-hover hover:text-ink'
+          "
+          @click="openPluginView(view.pluginId, view.id)"
+        >
+          <Icon :icon="view.icon || 'lucide:puzzle'" :width="14.5" :height="14.5" class="flex-none opacity-85" />
+          <span class="truncate flex-1 min-w-0">{{ view.title }}</span>
+          <span
+            v-if="view.badge && view.badge() != null"
+            class="px-1.5 h-[17px] rounded-full bg-hover border border-solid border-line text-[10.5px] font-mono text-ink-2 inline-flex items-center"
+          >
+            {{ view.badge() }}
+          </span>
+        </button>
+        <div
+          v-if="enabledNavViews.length === 0"
+          class="flex-1 flex flex-col items-center justify-center gap-2 py-10 px-3 text-center text-[12px] text-ink-3"
+        >
+          <Icon icon="lucide:puzzle" :width="22" :height="22" class="opacity-50" />
+          <span>当前没有启用的插件视图</span>
+        </div>
       </div>
     </template>
 

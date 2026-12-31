@@ -11,7 +11,8 @@ export type WorkspacePanelTabKind =
   | "trajectory"
   | "bots"
   | "botPanel"
-  | "terminal";
+  | "terminal"
+  | "plugin";
 
 export type SingletonPanelTabKind =
   | "overview"
@@ -23,7 +24,7 @@ export type SingletonPanelTabKind =
   | "trajectory"
   | "bots"
   | "botPanel";
-export type WorkspaceNavMode = "chat" | "bot" | "space";
+export type WorkspaceNavMode = "chat" | "bot" | "space" | "plugin";
 
 export interface WorkspacePanelTab {
   id: string;
@@ -34,6 +35,11 @@ export interface WorkspacePanelTab {
   termTitle?: string;
   termShell?: string;
   termExited?: boolean;
+  /** Set when kind === "plugin". */
+  pluginId?: string;
+  pluginTabId?: string;
+  pluginTitle?: string;
+  pluginIcon?: string;
 }
 
 const STORAGE_KEY = "x-chat.workspacePanelTabs.v1";
@@ -251,6 +257,44 @@ export function openSingletonTab(kind: SingletonPanelTabKind, replaceTabId?: str
     return existing;
   }
   const created = makeSingletonTab(kind);
+  const replaceIdx = replaceTabId
+    ? workspaceTabs.tabs.findIndex((t) => t.id === replaceTabId && t.kind === "new")
+    : -1;
+  if (replaceIdx >= 0) {
+    workspaceTabs.tabs.splice(replaceIdx, 1, created);
+  } else {
+    workspaceTabs.tabs.push(created);
+  }
+  workspaceTabs.activeId = created.id;
+  persistTabs();
+  return created;
+}
+
+export function openPluginPanelTab(
+  pluginId: string,
+  pluginTabId: string,
+  pluginTitle?: string,
+  pluginIcon?: string,
+  replaceTabId?: string,
+): WorkspacePanelTab {
+  const id = `plugin:${pluginId}:${pluginTabId}`;
+  const existing = workspaceTabs.tabs.find((t) => t.id === id);
+  if (existing) {
+    if (pluginTitle) existing.pluginTitle = pluginTitle;
+    if (pluginIcon) existing.pluginIcon = pluginIcon;
+    removeBlankNewTab(replaceTabId);
+    workspaceTabs.activeId = existing.id;
+    persistTabs();
+    return existing;
+  }
+  const created: WorkspacePanelTab = {
+    id,
+    kind: "plugin",
+    pluginId,
+    pluginTabId,
+    pluginTitle: pluginTitle || pluginTabId,
+    pluginIcon: pluginIcon || "lucide:puzzle",
+  };
   const replaceIdx = replaceTabId
     ? workspaceTabs.tabs.findIndex((t) => t.id === replaceTabId && t.kind === "new")
     : -1;

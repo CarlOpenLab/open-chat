@@ -54,6 +54,7 @@ import {
   ensureVisibleTabForMode,
   getVisiblePanelTabs,
   openNewTab,
+  openPluginPanelTab,
   openSingletonTab,
   openTerminalTab,
   selectPanelTab,
@@ -62,6 +63,8 @@ import {
   type SingletonPanelTabKind,
   type WorkspacePanelTab,
 } from "../workspaceTabs";
+import PluginSlot from "../plugin/PluginSlot.vue";
+import { findWorkspaceTab } from "../plugin/registry";
 import WorkspaceNewTab from "./WorkspaceNewTab.vue";
 
 addCollection(rawLucide as unknown as IconifyJSON);
@@ -125,6 +128,9 @@ const isDockedSplit = showDockedEditor;
 
 const terminalTabs = computed<WorkspacePanelTab[]>(() =>
   workspaceTabs.tabs.filter((t) => t.kind === "terminal"),
+);
+const pluginPanelTabs = computed<WorkspacePanelTab[]>(() =>
+  workspaceTabs.tabs.filter((t) => t.kind === "plugin" && t.pluginId && t.pluginTabId),
 );
 
 const hasFilesTab = computed(() => workspaceTabs.tabs.some((t) => t.kind === "files"));
@@ -250,6 +256,10 @@ function panelTabLabel(tab: WorkspacePanelTab): string {
       return "Bot 面板";
     case "terminal":
       return terminalDisplayTitles.value.get(tab.id) || tab.termTitle || "终端";
+    case "plugin": {
+      const def = tab.pluginId && tab.pluginTabId ? findWorkspaceTab(tab.pluginId, tab.pluginTabId) : null;
+      return def?.title || tab.pluginTitle || "插件";
+    }
   }
 }
 
@@ -1545,6 +1555,13 @@ async function refreshFiles() {
                 class="flex-none opacity-80"
               />
               <Icon
+                v-else-if="tab.kind === 'plugin'"
+                :icon="tab.pluginIcon || 'lucide:puzzle'"
+                :width="13.5"
+                :height="13.5"
+                class="flex-none opacity-80"
+              />
+              <Icon
                 v-else
                 icon="lucide:plus"
                 :width="13.5"
@@ -1642,6 +1659,7 @@ async function refreshFiles() {
           :tree="tree"
           :loading-tree="loadingTree"
           @open-tool="onLauncherOpenTool"
+          @open-plugin-tab="(pluginId, tabId, title, icon) => openPluginPanelTab(pluginId, tabId, title, icon, activeTab?.id)"
           @open-terminal="onLauncherOpenTerminal"
           @open-file="onLauncherOpenFile"
           @ensure-tree="loadTree"
@@ -1866,6 +1884,24 @@ async function refreshFiles() {
             @ready="(info) => updateTerminalTabMeta(t.id, { termId: info.id, title: info.title, cwd: info.cwd, shell: info.shell, exited: false })"
             @exit="() => updateTerminalTabMeta(t.id, { exited: true })"
           />
+        </div>
+
+        <!-- Plugin Workspace Tabs -->
+        <div
+          v-for="pt in pluginPanelTabs"
+          :key="pt.id"
+          v-show="activeTab?.id === pt.id"
+          class="flex-1 min-h-0 flex flex-col overflow-hidden"
+        >
+          <PluginSlot
+            v-if="pt.pluginId && pt.pluginTabId && findWorkspaceTab(pt.pluginId, pt.pluginTabId)"
+            :plugin-id="pt.pluginId"
+            :component="findWorkspaceTab(pt.pluginId, pt.pluginTabId)!.component"
+            :component-props="{ cwd: props.cwd, conversationId: store.activeId, active: props.open && activeTab?.id === pt.id }"
+          />
+          <div v-else class="flex-1 grid place-items-center p-6 text-[12px] text-ink-3">
+            该插件面板已停用或不可用
+          </div>
         </div>
 
       </div>

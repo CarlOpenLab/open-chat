@@ -40,6 +40,7 @@ import (
 	"github.com/antdv-next/x-chat/internal/host"
 	"github.com/antdv-next/x-chat/internal/sidecar"
 	"github.com/antdv-next/x-chat/internal/webdist"
+	"github.com/antdv-next/x-chat/plugins"
 )
 
 // PushEvent carries every update of the host to the pages.
@@ -793,6 +794,7 @@ func desktop() {
 		CacheDir: cache,
 		Version:  appVersion(),
 		Mode:     "desktop",
+		Plugins:  plugins.Builtin(),
 		Push: func(p host.Push) {
 			if p.Kind == "settings" && p.Settings != nil {
 				applyDesktopAppIcon(p.Settings.LogoColor, false)
@@ -1006,7 +1008,7 @@ func serve(args []string) {
 			}
 		}
 	}
-	h, err := host.New(host.Options{DataDir: data, CacheDir: cache, Version: appVersion(), Mode: "web", Push: push})
+	h, err := host.New(host.Options{DataDir: data, CacheDir: cache, Version: appVersion(), Mode: "web", Plugins: plugins.Builtin(), Push: push})
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -27,7 +27,15 @@ export type Segment =
       options: PermissionOption[];
       resolved?: { optionId: string | null; auto?: boolean };
     }
-  | { kind: "notice"; id: string; level: "info" | "warn" | "error"; text: string; agentId?: string; agentName?: string };
+  | { kind: "notice"; id: string; level: "info" | "warn" | "error"; text: string; agentId?: string; agentName?: string }
+  | {
+      kind: "plugin_card";
+      id: string;
+      pluginId: string;
+      cardType: string;
+      title?: string;
+      data?: Record<string, unknown>;
+    };
 
 export interface Turn {
   id: string;
@@ -330,6 +338,30 @@ function applyOne(tr: Transcript, e: HostEvent): void {
     case "agent_error": {
       const turn = currentTurn(tr, t);
       turn.segments.push({ kind: "notice", id: sid(), level: "error", text: e.message });
+      return;
+    }
+    case "plugin_card": {
+      const seg: Extract<Segment, { kind: "plugin_card" }> = {
+        kind: "plugin_card",
+        id: e.id || sid(),
+        pluginId: e.pluginId,
+        cardType: e.cardType,
+        title: e.title,
+        data: e.data,
+      };
+      const turn = tr.turns[tr.turns.length - 1];
+      if (turn && !turn.end) {
+        closeThought(turn, t);
+        turn.segments.push(seg);
+      } else {
+        tr.turns.push({
+          id: seg.id,
+          user: null,
+          segments: [seg],
+          startedAt: t,
+          end: { stopReason: "plugin_card", t },
+        });
+      }
       return;
     }
     case "notice": {

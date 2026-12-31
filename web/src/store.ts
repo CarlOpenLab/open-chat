@@ -1,5 +1,15 @@
 // App state: one reactive store, fed by the host's pushes.
+import { message } from "antdv-next";
 import { computed, markRaw, reactive, ref, watch } from "vue";
+import {
+  applyPluginStatePush,
+  configurePluginHostBridge,
+  dispatchPluginEvent,
+  enabledNavViews,
+  findWorkspaceTab,
+  pluginState,
+  syncPluginsFromHost,
+} from "./plugin/registry";
 import { api, inApp, subscribe } from "./api";
 import {
   connectSavedHost,
@@ -22,7 +32,7 @@ import {
   workspaceEditor,
   type FileViewerMode,
 } from "./workspaceEditor";
-import { openSingletonTab, showFilesTab, workspaceTabs } from "./workspaceTabs";
+import { openPluginPanelTab, openSingletonTab, showFilesTab, workspaceTabs } from "./workspaceTabs";
 import { initNotifications, notifyNeedYou, notifySpaceNeedYou, notifySpaceRunDone, notifyTurnDone } from "./notify";
 import {
   findModelOption,
@@ -80,7 +90,7 @@ import type {
   SpaceSendStrategy,
 } from "./types";
 
-export type NavMode = "chat" | "bot" | "space";
+export type NavMode = "chat" | "bot" | "space" | "plugin";
 export type WorkspaceTab = "files" | "changes" | "terminal" | "bots";
 export type WorkspaceFileMode = "tree" | "search";
 
@@ -1435,6 +1445,12 @@ function onPush(p: Push) {
     case "transfer":
       store.transferJob = p.transfer ?? null;
       return;
+    case "plugin_state":
+      applyPluginStatePush(p.plugin);
+      return;
+    case "plugin_event":
+      dispatchPluginEvent(p.pluginEvent);
+      return;
     case "schedule_update":
       if (p.scheduleRemovedId) {
         store.schedules = store.schedules.filter((j) => j.id !== p.scheduleRemovedId);
@@ -1478,6 +1494,7 @@ async function reload(fetchBoot: () => Promise<Bootstrap> = api.bootstrap) {
   store.spaces = spaces;
   store.schedules = boot.schedules ?? [];
   store.pendingPermissions = boot.pendingPermissions ?? [];
+  syncPluginsFromHost(boot.plugins);
   // Every warm transcript may have missed batches, not only the active one.
   const ids = new Set(Object.keys(store.transcripts));
   if (store.activeId) ids.add(store.activeId);
@@ -2932,8 +2949,47 @@ export function setNavMode(mode: NavMode) {
     }
   } else if (mode === "bot") {
     void select(null);
+  } else if (mode === "plugin") {
+    if (!pluginState.activePluginView && enabledNavViews.value.length > 0) {
+      const first = enabledNavViews.value[0];
+      pluginState.activePluginView = { pluginId: first.pluginId, viewId: first.id };
+    }
   }
 }
+
+export function openPluginView(pluginId: string, viewId: string) {
+  closeSidebarOnMobile();
+  pluginState.activePluginView = { pluginId, viewId };
+  store.navMode = "plugin";
+}
+
+export function openPluginWorkspaceTab(pluginId: string, tabId: string) {
+  const def = findWorkspaceTab(pluginId, tabId);
+  openPluginPanelTab(pluginId, tabId, def?.title, def?.icon);
+  store.workspaceOpen = true;
+}
+
+configurePluginHostBridge({
+  call: (pluginId, method, params) => api.pluginCall(pluginId, method, params),
+  setEnabled: (pluginId, enabled) => api.setPluginEnabled(pluginId, enabled),
+  saveConfig: (pluginId, cfg) => api.savePluginConfig(pluginId, cfg),
+  notify: (level, text) => {
+    const fn = message?.[level] ?? message?.info;
+    fn?.(text);
+  },
+  openPluginView,
+  openWorkspaceTab: openPluginWorkspaceTab,
+  openSettings: (tabKey) => {
+    store.settingsTab = tabKey ?? "plugins";
+    store.settingsOpen = true;
+  },
+  getContext: () => ({
+    activeConversationId: store.activeId,
+    activeCwd: activeWorkspaceCwd.value,
+    isDark: isDark.value,
+    settings: store.settings,
+  }),
+});
 
 export function openSpaceDialog(editId: string | null = null) {
   closeSidebarOnMobile();

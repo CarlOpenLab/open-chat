@@ -987,6 +987,14 @@ export type HostEvent = { t?: number } & (
   | { type: "permission_resolved"; requestId: string; optionId: string | null; auto?: boolean }
   | { type: "turn_end"; stopReason: string; error?: string; durationMs?: number; usage?: Record<string, unknown> }
   | { type: "notice"; level: "info" | "warn" | "error"; text: string; agentId?: string; agentName?: string }
+  | {
+      type: "plugin_card";
+      id?: string;
+      pluginId: string;
+      cardType: string;
+      title?: string;
+      data?: Record<string, unknown>;
+    }
   | { type: "agent_error"; message: string }
   | { type: "session_info"; title?: string }
   | { type: "usage"; usage: Record<string, unknown> }
@@ -1033,6 +1041,7 @@ export interface Bootstrap {
   spaces?: Space[] | null;
   schedules?: ScheduledJob[] | null;
   pendingPermissions?: PendingPermission[] | null;
+  plugins?: PluginInfo[] | null;
   nodeVersion: string;
   nodeError?: string;
 }
@@ -1402,7 +1411,78 @@ export type Push = PushEnvelope & (
   | { kind: "remote_status"; remoteStatus: RemoteStatus }
   | { kind: "schedule_update"; scheduleJob?: ScheduledJob; scheduleRemovedId?: string }
   | { kind: "transfer"; transfer: TransferJob }
+  | { kind: "plugin_state"; plugin: PluginInfo }
+  | { kind: "plugin_event"; pluginEvent: PluginEventPayload }
 );
+
+export interface PluginNavViewContrib {
+  id: string;
+  title: string;
+  icon?: string;
+  order?: number;
+}
+
+export interface PluginWorkspaceTabContrib {
+  id: string;
+  title: string;
+  icon?: string;
+}
+
+export interface PluginSlashCommandContrib {
+  name: string;
+  description?: string;
+  placeholder?: string;
+}
+
+export interface PluginConfigProperty {
+  type: "string" | "boolean" | "number" | "select" | string;
+  title?: string;
+  description?: string;
+  default?: unknown;
+  enum?: string[];
+  placeholder?: string;
+  secret?: boolean;
+}
+
+export interface PluginConfigSchema {
+  type?: string;
+  properties?: Record<string, PluginConfigProperty>;
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  author?: string;
+  source?: "builtin" | "external" | string;
+  defaultEnabled?: boolean;
+  permissions?: string[];
+  contributes?: {
+    navViews?: PluginNavViewContrib[];
+    workspaceTabs?: PluginWorkspaceTabContrib[];
+    slashCommands?: PluginSlashCommandContrib[];
+    settingsTab?: boolean;
+  };
+  configSchema?: PluginConfigSchema;
+  frontendEntry?: string;
+}
+
+export interface PluginInfo {
+  manifest: PluginManifest;
+  source: "builtin" | "external" | string;
+  enabled: boolean;
+  status: "active" | "disabled" | "error" | string;
+  error?: string;
+  config: Record<string, unknown>;
+  externalDir?: string;
+}
+
+export interface PluginEventPayload {
+  pluginId: string;
+  event: string;
+  payload?: unknown;
+}
 
 export type AgentUpdateChannel = "mise" | "npm" | "bun" | "pnpm" | "brew" | "native" | "unknown";
 

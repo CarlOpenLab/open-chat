@@ -2396,7 +2396,10 @@ const methods: Record<string, (params: Record<string, unknown> | undefined) => P
       }
 
       let resumed = false;
-      const mcpServers = spaceMcpServers(key);
+      const extraMcpServers = Array.isArray(params?.mcpServers)
+        ? (params.mcpServers as unknown[]).filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+        : [];
+      const mcpServers = [...spaceMcpServers(key), ...extraMcpServers];
       // Claude's ACP server forwards `_meta.claudeCode.options` to the Claude
       // Agent SDK; `tools: []` disables every built-in tool at the API layer
       // for both initial forks and resumed btw sessions. Other agents ignore

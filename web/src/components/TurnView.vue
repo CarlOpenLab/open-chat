@@ -14,6 +14,8 @@ import { extractTurnDiffs } from "../turnDiffs";
 import type { Block, PlanEntry } from "../types";
 import BotAvatar from "./BotAvatar.vue";
 import ForkIcon from "./ForkIcon.vue";
+import { findCardRenderer } from "../plugin/registry";
+import PluginSlot from "../plugin/PluginSlot.vue";
 import PlanCard from "./PlanCard.vue";
 import ProviderIcon from "./ProviderIcon.vue";
 import TaskDurationDivider, { type TaskRunStatus } from "./TaskDurationDivider.vue";
@@ -131,7 +133,8 @@ type RenderBlock =
   | { kind: "plan"; id: string; entries: PlanEntry[] }
   | { kind: "process"; id: string; segments: Segment[]; isLast: boolean }
   | { kind: "text"; id: string; text: string; isLast: boolean }
-  | { kind: "notice"; id: string; level: "info" | "warn" | "error"; text: string; agentId?: string; agentName?: string };
+  | { kind: "notice"; id: string; level: "info" | "warn" | "error"; text: string; agentId?: string; agentName?: string }
+  | { kind: "plugin_card"; id: string; pluginId: string; cardType: string; title?: string; data?: Record<string, unknown> };
 
 interface SwitchNoticeEntry {
   label: string;
@@ -319,6 +322,16 @@ const renderBlocks = computed<RenderBlock[]>(() => {
     } else if (seg.kind === "notice") {
       flushBuf(false);
       blocks.push({ kind: "notice", id: seg.id, level: seg.level, text: seg.text, agentId: seg.agentId, agentName: seg.agentName });
+    } else if (seg.kind === "plugin_card") {
+      flushBuf(false);
+      blocks.push({
+        kind: "plugin_card",
+        id: seg.id,
+        pluginId: seg.pluginId,
+        cardType: seg.cardType,
+        title: seg.title,
+        data: seg.data,
+      });
     }
   }
   flushBuf(true);
@@ -543,6 +556,27 @@ const actionItems = computed<ActionItemType[]>(() => {
                 v-if="block.kind === 'plan'"
                 :entries="block.entries"
               />
+              <div
+                v-else-if="block.kind === 'plugin_card'"
+                class="my-2 animate-xc-bubble-in"
+              >
+                <PluginSlot
+                  v-if="findCardRenderer(block.pluginId, block.cardType)"
+                  :plugin-id="block.pluginId"
+                  :component="findCardRenderer(block.pluginId, block.cardType)!.component"
+                  :component-props="{ card: block }"
+                />
+                <div
+                  v-else
+                  class="rounded-[10px] border border-solid border-line bg-hover px-3 py-2 text-[12px] text-ink-2"
+                >
+                  <div class="font-medium text-ink">{{ block.title || `${block.pluginId} · ${block.cardType}` }}</div>
+                  <pre
+                    v-if="block.data && Object.keys(block.data).length"
+                    class="m-0 mt-1 text-[11px] font-mono text-ink-3 whitespace-pre-wrap break-words"
+                  >{{ JSON.stringify(block.data, null, 2) }}</pre>
+                </div>
+              </div>
               <ToolTimeline
                 v-else-if="block.kind === 'process'"
                 :segments="block.segments"

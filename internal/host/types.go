@@ -1,5 +1,7 @@
 package host
 
+import "github.com/antdv-next/x-chat/internal/plugin"
+
 // Event is one entry of a conversation's transcript: the agent's events as
 // acp-hub reports them (message_delta, tool_call, plan, permission_request…)
 // plus the host's own (user_message, turn_end, notice). The page reduces the
@@ -1049,6 +1051,15 @@ type Push struct {
 	ScheduleJob            *ScheduledJob          `json:"scheduleJob,omitempty"`
 	ScheduleRemovedID      string                 `json:"scheduleRemovedId,omitempty"`
 	Transfer               *TransferJob           `json:"transfer,omitempty"`
+	Plugin                 *plugin.PluginInfo     `json:"plugin,omitempty"`
+	PluginEvent            *PluginEvent           `json:"pluginEvent,omitempty"`
+}
+
+// PluginEvent carries a real-time event emitted by a Go plugin to the frontend.
+type PluginEvent struct {
+	PluginID string `json:"pluginId"`
+	Event    string `json:"event"`
+	Payload  any    `json:"payload,omitempty"`
 }
 
 // EditorOpenRequest asks the detached desktop editor window to open or focus a file tab.
@@ -1187,6 +1198,7 @@ type Bootstrap struct {
 	Spaces             []Space             `json:"spaces"`
 	Schedules          []ScheduledJob      `json:"schedules"`
 	PendingPermissions []PendingPermission `json:"pendingPermissions,omitempty"`
+	Plugins            []plugin.PluginInfo `json:"plugins,omitempty"`
 	NodeVersion        string              `json:"nodeVersion"`
 	NodeError          string              `json:"nodeError,omitempty"`
 }

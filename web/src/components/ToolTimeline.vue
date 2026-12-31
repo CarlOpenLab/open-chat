@@ -11,6 +11,8 @@ import { useThinkingPhrase } from "../thinkingPhrases";
 import { TOOL_KIND_META as KIND_META } from "../toolKinds";
 import type { Segment } from "../transcript";
 import type { SpaceToolDetail, ToolCall } from "../types";
+import PluginSlot from "../plugin/PluginSlot.vue";
+import { findToolRenderer } from "../plugin/registry";
 import DiffView from "./DiffView.vue";
 import TextBlock from "./TextBlock.vue";
 import ToolTrace from "./ToolTrace.vue";
@@ -584,6 +586,13 @@ watch([expandedKeys, allToolCalls, () => props.spaceId, () => props.sessionId], 
           />
         </div>
         <div v-else class="flex flex-col gap-[6px]">
+          <PluginSlot
+            v-if="findToolRenderer(step.item.call)"
+            :plugin-id="findToolRenderer(step.item.call)!.pluginId"
+            :component="findToolRenderer(step.item.call)!.component"
+            :component-props="{ call: step.item.call }"
+          />
+          <template v-else>
           <div
             v-if="step.item.call.kind === 'execute' && (commandOf(step.item.call) || titleOf(step.item.call))"
             class="flex items-start gap-[7px] px-[10px] py-[7px] rounded-[8px] bg-surface-2 border border-solid border-line text-[11.5px] leading-[1.55] text-ink break-all font-mono selectable"
@@ -630,6 +639,7 @@ watch([expandedKeys, allToolCalls, () => props.spaceId, () => props.sessionId], 
             v-else-if="rawInputJsonOf(step.item.call)"
             class="m-0 max-h-[260px] overflow-auto text-[11.5px] leading-[1.55] bg-code-bg border border-solid border-line rounded-[8px] px-[10px] py-2 text-ink-2 whitespace-pre-wrap break-words font-mono selectable"
           >{{ rawInputJsonOf(step.item.call) }}</pre>
+          </template>
         </div>
       </template>
     </ToolTrace>
