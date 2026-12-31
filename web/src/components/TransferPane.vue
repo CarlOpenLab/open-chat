@@ -863,7 +863,7 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = fileName || "vane-export.xchat";
+  a.download = fileName || "open-chat-export.xchat";
   a.style.display = "none";
   document.body.appendChild(a);
   a.click();
@@ -887,14 +887,14 @@ async function saveExportArchive() {
       await api.discardTransferArchive(token).catch(() => {});
       message.success("迁移包已保存");
     } else {
-      const fileName = job.fileName || "vane-export.xchat";
+      const fileName = job.fileName || "open-chat-export.xchat";
       const picker = (window as unknown as { showSaveFilePicker?: TransferSavePicker }).showSaveFilePicker;
       let writable: TransferWritable | null = null;
       if (typeof picker === "function") {
         try {
           const handle = await picker({
             suggestedName: fileName,
-            types: [{ description: "Vane 会话迁移包", accept: { "application/zip": [".xchat"] } }],
+            types: [{ description: "open-chat 会话迁移包", accept: { "application/zip": [".xchat"] } }],
           });
           writable = await handle.createWritable();
         } catch (e) {
@@ -1357,7 +1357,7 @@ onBeforeUnmount(() => {
                 <div class="min-w-0">
                   <div class="text-[13.5px] fw-600 text-ink">导入选项</div>
                   <div class="text-[11.5px] text-ink-3 mt-[2px]">
-                    将导入 <span class="text-ink fw-560">{{ selectedImportItems.length }} 条</span>会话到 Vane，不修改原 Agent 文件。
+                    将导入 <span class="text-ink fw-560">{{ selectedImportItems.length }} 条</span>会话到 open-chat，不修改原 Agent 文件。
                   </div>
                 </div>
               </div>
@@ -1653,7 +1653,7 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-if="activeJob.importedTitles?.length" class="rounded-[11px] border border-solid border-line bg-modal px-3.5 py-3">
-              <div class="text-[12px] fw-560 text-ink">已导入到 Vane 的会话</div>
+              <div class="text-[12px] fw-560 text-ink">已导入到 open-chat 的会话</div>
               <div class="mt-2 flex flex-col gap-1.5">
                 <div
                   v-for="(title, i) in activeJob.importedTitles"

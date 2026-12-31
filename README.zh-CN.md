@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="docs/logo.svg" width="96" height="96" alt="Vane 标志" />
-  <h1>Vane</h1>
+  <img src="docs/logo.svg" width="96" height="96" alt="open-chat 标志" />
+  <h1>open-chat</h1>
   <p><strong>本地优先的多 Agent 编程工作台，每一步清晰可见。</strong></p>
   <p><a href="./README.md">English</a> · <strong>简体中文</strong></p>
   <p>
-    <a href="https://github.com/antdv-next/vane"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fvane-181717?logo=github" alt="Vane GitHub" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/vane" alt="MIT 许可证" /></a>
+    <a href="https://github.com/CarlOpenLab/open-chat"><img src="https://img.shields.io/badge/GitHub-CarlOpenLab%2Fopen--chat-181717?logo=github" alt="open-chat GitHub" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/CarlOpenLab/open-chat" alt="MIT 许可证" /></a>
   </p>
   <p>
     <a href="#-功能特性">功能特性</a> ·
@@ -17,7 +17,7 @@
   </p>
 </div>
 
-**Vane**（原 *Antdv Next X-Chat*）是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi**、**CodeBuddy** 以及自定义编程 Agent。
+**open-chat**（基于 [Vane](https://github.com/antdv-next/vane)）是一个本地优先的桌面与 Web 编程工作台，通过 [Agent Client Protocol（ACP）](https://agentclientprotocol.com) 连接本机已安装的 **Claude Code**、**Codex**、**Qoder**、**Antigravity**、**OpenCode**、**Grok Build**、**Command Code**、**Pi**、**Oh My Pi**、**CodeBuddy** 以及自定义编程 Agent。
 
 <p align="center">
   <a href="https://vane.antdv-next.com">

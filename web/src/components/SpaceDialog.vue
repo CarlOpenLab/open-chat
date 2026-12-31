@@ -1088,7 +1088,7 @@ function submit() {
                     </Tooltip>
                   </div>
                   <div class="text-[11px] text-ink-3 leading-[1.5]">
-                    空间章程、共享记忆与聊天记录始终由 Vane 独立托管，不会写入绑定的工作目录。
+                    空间章程、共享记忆与聊天记录始终由 open-chat 独立托管，不会写入绑定的工作目录。
                     <span v-if="isEdit && cwd.trim() !== originalCwd" class="text-warn">
                       保存后，空间成员将在下次发言时切换到新工作目录。
                     </span>

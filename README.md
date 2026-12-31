@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="docs/logo.svg" width="96" height="96" alt="Vane logo" />
-  <h1>Vane</h1>
+  <img src="docs/logo.svg" width="96" height="96" alt="open-chat logo" />
+  <h1>open-chat</h1>
   <p><strong>A local-first multi-agent coding workbench — every step visible.</strong></p>
   <p><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></p>
   <p>
-    <a href="https://github.com/antdv-next/vane"><img src="https://img.shields.io/badge/GitHub-antdv--next%2Fvane-181717?logo=github" alt="Vane on GitHub" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/github/license/antdv-next/vane" alt="MIT License" /></a>
+    <a href="https://github.com/CarlOpenLab/open-chat"><img src="https://img.shields.io/badge/GitHub-CarlOpenLab%2Fopen--chat-181717?logo=github" alt="open-chat on GitHub" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/CarlOpenLab/open-chat" alt="MIT License" /></a>
   </p>
   <p>
     <a href="#-features">Features</a> ·
@@ -17,7 +17,7 @@
   </p>
 </div>
 
-**Vane** (formerly *Antdv Next X-Chat*) is a local-first desktop and web workbench for **Claude Code**, **Codex**, **Qoder**, **Antigravity**, **OpenCode**, **Grok Build**, **Command Code**, **Pi**, **Oh My Pi**, **CodeBuddy**, and custom coding agents — connecting to the agents already installed on your machine via the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
+**open-chat** (based on [Vane](https://github.com/antdv-next/vane)) is a local-first desktop and web workbench for **Claude Code**, **Codex**, **Qoder**, **Antigravity**, **OpenCode**, **Grok Build**, **Command Code**, **Pi**, **Oh My Pi**, **CodeBuddy**, and custom coding agents — connecting to the agents already installed on your machine via the [Agent Client Protocol (ACP)](https://agentclientprotocol.com).
 
 <p align="center">
   <a href="https://vane.antdv-next.com">

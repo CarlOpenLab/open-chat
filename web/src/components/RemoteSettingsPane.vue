@@ -554,7 +554,7 @@ function formatTime(ms?: number): string {
         class="rounded-[9px] border border-dashed border-line bg-modal px-3 py-2.5 text-[12px] text-ink-3 leading-relaxed"
       >
         暂无已配对机器。点击「添加机器」粘贴配对链接；Linux 服务器可运行
-        <code class="font-mono text-ink-2">vane serve -pair</code> 获取。
+        <code class="font-mono text-ink-2">open-chat serve -pair</code> 获取。
       </div>
 
       <div v-else class="flex flex-col gap-1.5">

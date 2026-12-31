@@ -376,8 +376,8 @@ func TestDesktopDataDirsIsolatesDevFromProd(t *testing.T) {
 	if devData == prodData || devCache == prodCache {
 		t.Fatalf("dev desktop dirs must be isolated from prod: dev=(%q, %q) prod=(%q, %q)", devData, devCache, prodData, prodCache)
 	}
-	if filepath.Base(devData) != "Vane-dev" || filepath.Base(devCache) != "Vane-dev" {
-		t.Fatalf("expected Vane-dev dirs, got (%q, %q)", devData, devCache)
+	if filepath.Base(devData) != "open-chat-dev" || filepath.Base(devCache) != "open-chat-dev" {
+		t.Fatalf("expected open-chat-dev dirs, got (%q, %q)", devData, devCache)
 	}
 
 	// MYGO_ENV=production falls back to production dirs.

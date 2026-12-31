@@ -377,7 +377,7 @@ onMounted(() => {
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
             <span>工作目录白名单</span>
-            <Tooltip title="外部任务仅能在白名单目录及其子目录内执行，自动排除 Vane 配置目录（非 OS 级沙箱）">
+            <Tooltip title="外部任务仅能在白名单目录及其子目录内执行，自动排除 open-chat 配置目录（非 OS 级沙箱）">
               <QuestionCircleOutlined class="text-ink-3 text-[12px] font-normal cursor-help" />
             </Tooltip>
           </div>

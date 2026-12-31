@@ -168,7 +168,7 @@ func (ts *TaskStore) loadAndConvergeOnStartup() {
 			cp.EndedAt = nowMs
 			cp.PendingRequests = nil
 			if cp.Error == "" {
-				cp.Error = "Vane 已重启，未完成任务已终止"
+				cp.Error = "open-chat 已重启，未完成任务已终止"
 			}
 			cp.Revision++
 			changed = true

@@ -337,7 +337,7 @@ watch(
   () => workspaceEditor.activePath,
   async (path) => {
     if (props.standalone) {
-      document.title = path ? `${basename(path)} — Vane` : "代码编辑器 — Vane";
+      document.title = path ? `${basename(path)} — open-chat` : "代码编辑器 — open-chat";
     }
     if (!path) return;
     await nextTick();

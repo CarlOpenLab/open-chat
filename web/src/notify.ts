@@ -133,5 +133,5 @@ export function notifySpaceRunDone(ctx: SpaceNotifyContext, outcome: "done" | "e
 
 export async function sendTestNotification(sound: boolean) {
   if (!inApp) return;
-  await api.notify("", "测试通知", "Vane", "待确认与会话完成通知已就绪", sound);
+  await api.notify("", "测试通知", "open-chat", "待确认与会话完成通知已就绪", sound);
 }

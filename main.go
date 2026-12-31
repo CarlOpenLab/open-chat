@@ -64,12 +64,13 @@ func parseHexColor(s string) (r, g, b uint8, ok bool) {
 	return raw[0], raw[1], raw[2], true
 }
 
-// tintAppIconPNG recolors the white Vane mark inside the embedded app icon PNG
-// while leaving the dark obsidian squircle tile, outer rim, and transparency intact.
-// An empty or "#ffffff" hex color returns src unchanged.
+// tintAppIconPNG recolors the blue overlap accent inside the embedded open-chat
+// app icon PNG while leaving the white squircle tile, dark pills, and
+// transparency intact. An empty, "#4353ff", or "#ffffff" hex color returns src
+// unchanged.
 func tintAppIconPNG(src []byte, hexColor string) []byte {
 	c := strings.ToLower(strings.TrimSpace(hexColor))
-	if c == "" || c == "#ffffff" {
+	if c == "" || c == "#4353ff" || c == "#ffffff" {
 		return src
 	}
 	tr, tg, tb, ok := parseHexColor(c)
@@ -85,35 +86,28 @@ func tintAppIconPNG(src []byte, hexColor string) []byte {
 	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
 	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
 
-	// The Vane mark sits strictly inside [190..835] x [280..760] on the 1024px icon,
-	// well clear of the outer squircle glass rim, so every bright pixel inside this
-	// box is an anti-aliased blend from #111215 to #ffffff.
-	x0 := w * 190 / 1024
-	x1 := w * 835 / 1024
-	y0 := h * 280 / 1024
-	y1 := h * 760 / 1024
-	const (
-		baseR = 17.0
-		baseG = 18.0
-		baseB = 21.0
-	)
+	// The open-chat blue accent slit sits inside [360..660] x [360..670] on the
+	// 1024px icon; pixels outside this chroma threshold belong to the neutral
+	// white tile or dark pills and remain untouched.
+	x0 := w * 360 / 1024
+	x1 := w * 660 / 1024
+	y0 := h * 360 / 1024
+	y1 := h * 670 / 1024
 	for y := y0; y < y1; y++ {
 		for x := x0; x < x1; x++ {
 			off := dst.PixOffset(x, y)
 			r, g, bl, a := dst.Pix[off], dst.Pix[off+1], dst.Pix[off+2], dst.Pix[off+3]
-			if a != 255 || (r <= 17 && g <= 18 && bl <= 21) {
+			if a != 255 || int(bl)-int(r) <= 20 {
 				continue
 			}
-			t := ((float64(r)-baseR)/(255.0-baseR) + (float64(g)-baseG)/(255.0-baseG) + (float64(bl)-baseB)/(255.0-baseB)) / 3.0
-			if t <= 0 {
-				continue
+			s := float64(int(bl)-int(r)) / 167.0
+			if s > 1 {
+				s = 1
 			}
-			if t > 1 {
-				t = 1
-			}
-			dst.Pix[off] = uint8(math.Round(baseR + t*(float64(tr)-baseR)))
-			dst.Pix[off+1] = uint8(math.Round(baseG + t*(float64(tg)-baseG)))
-			dst.Pix[off+2] = uint8(math.Round(baseB + t*(float64(tb)-baseB)))
+			neutral := (float64(r) + float64(g)) / 2.0
+			dst.Pix[off] = uint8(math.Round(neutral*(1-s) + float64(tr)*s))
+			dst.Pix[off+1] = uint8(math.Round(neutral*(1-s) + float64(tg)*s))
+			dst.Pix[off+2] = uint8(math.Round(neutral*(1-s) + float64(tb)*s))
 		}
 	}
 	var buf bytes.Buffer
@@ -199,7 +193,7 @@ func dataDirs() (data, cache string) {
 	if err != nil {
 		c = os.TempDir()
 	}
-	return filepath.Join(cfg, "Vane"), filepath.Join(c, "Vane")
+	return filepath.Join(cfg, "open-chat"), filepath.Join(c, "open-chat")
 }
 
 // legacyDirs returns the pre-rename x-chat data and cache directories. Custom
@@ -526,7 +520,7 @@ func devDataDirs() (data, cache string) {
 	if err != nil {
 		c = os.TempDir()
 	}
-	return filepath.Join(cfg, "Vane-dev"), filepath.Join(c, "Vane-dev")
+	return filepath.Join(cfg, "open-chat-dev"), filepath.Join(c, "open-chat-dev")
 }
 
 // desktopDataDirs returns the data and cache directories for desktop runs:
@@ -562,12 +556,12 @@ func desktop() {
 	data, cache, cleanupData := desktopDataDirs()
 	defer cleanupData()
 	if devIsolated {
-		log.Printf("Vane (Dev): 使用独立开发数据目录 data=%s cache=%s（可通过 X_CHAT_DATA 或 MYGO_ENV=production 覆盖）", data, cache)
+		log.Printf("open-chat (Dev): 使用独立开发数据目录 data=%s cache=%s（可通过 X_CHAT_DATA 或 MYGO_ENV=production 覆盖）", data, cache)
 	} else {
 		if err := migrateLegacyData(data, cache); err != nil {
-			log.Printf("Vane: %v", err)
+			log.Printf("open-chat: %v", err)
 			mygo.App.WhenReady(func() {
-				mygo.Dialog.Error("Vane 无法启动", err.Error())
+				mygo.Dialog.Error("open-chat 无法启动", err.Error())
 				mygo.App.Quit()
 			})
 			_ = mygo.App.Run()
@@ -580,13 +574,13 @@ func desktop() {
 		if lockErr != nil {
 			msg = fmt.Sprintf("锁定数据目录失败：%v", lockErr)
 		} else if pid := host.Holder(data); pid > 0 {
-			msg = fmt.Sprintf("Vane 已经在运行（PID %d），请检查系统托盘、任务管理器或已打开的 Vane serve 进程", pid)
+			msg = fmt.Sprintf("open-chat 已经在运行（PID %d），请检查系统托盘、任务管理器或已打开的 open-chat serve 进程", pid)
 		} else {
-			msg = fmt.Sprintf("Vane 已经在运行（%s 被占用），请检查系统托盘、任务管理器或已打开的 Vane serve 进程", filepath.Join(data, "vane.lock"))
+			msg = fmt.Sprintf("open-chat 已经在运行（%s 被占用），请检查系统托盘、任务管理器或已打开的 open-chat serve 进程", filepath.Join(data, "vane.lock"))
 		}
-		log.Printf("Vane: %s", msg)
+		log.Printf("open-chat: %s", msg)
 		mygo.App.WhenReady(func() {
-			mygo.Dialog.Error("Vane 无法启动", msg)
+			mygo.Dialog.Error("open-chat 无法启动", msg)
 			mygo.App.Quit()
 		})
 		_ = mygo.App.Run()
@@ -671,9 +665,9 @@ func desktop() {
 				editorWin.Focus()
 				return
 			}
-			editorTitle := "代码编辑器 · Vane"
+			editorTitle := "代码编辑器 · open-chat"
 			if devBuild {
-				editorTitle = "代码编辑器 · Vane (Dev)"
+				editorTitle = "代码编辑器 · open-chat (Dev)"
 			}
 			opts := mygo.WindowOptions{
 				Title:             editorTitle,
@@ -730,9 +724,9 @@ func desktop() {
 				mygo.App.Focus()
 				return
 			}
-			mainTitle := "Vane"
+			mainTitle := "open-chat"
 			if devBuild {
-				mainTitle = "Vane (Dev)"
+				mainTitle = "open-chat (Dev)"
 			}
 			opts := mygo.WindowOptions{
 				Title:         mainTitle,
@@ -826,7 +820,7 @@ func desktop() {
 			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent:  mygo.CallerWindow(ctx),
 				Title:   title,
-				Filters: []mygo.FileFilter{{Name: "Vane 会话迁移包", Extensions: extensions}},
+				Filters: []mygo.FileFilter{{Name: "open-chat 会话迁移包", Extensions: extensions}},
 			})
 			if err != nil || len(paths) == 0 {
 				return "", err
@@ -838,7 +832,7 @@ func desktop() {
 				Parent:      mygo.CallerWindow(ctx),
 				Title:       title,
 				DefaultPath: suggestedName,
-				Filters:     []mygo.FileFilter{{Name: "Vane 会话迁移包", Extensions: extensions}},
+				Filters:     []mygo.FileFilter{{Name: "open-chat 会话迁移包", Extensions: extensions}},
 			})
 		},
 		CheckUpdates: func() { updater.CheckForUpdates() },
@@ -902,13 +896,13 @@ func desktop() {
 		}
 		_ = focusMainWindow()
 		_, trayPNG, _ := getCurrentIcons()
-		trayID := "vane"
-		trayTitle := "Vane"
-		quitLabel := "退出 Vane"
+		trayID := "open-chat"
+		trayTitle := "open-chat"
+		quitLabel := "退出 open-chat"
 		if devBuild {
-			trayID = "vane-dev"
-			trayTitle = "Vane (Dev)"
-			quitLabel = "退出 Vane (Dev)"
+			trayID = "open-chat-dev"
+			trayTitle = "open-chat (Dev)"
+			quitLabel = "退出 open-chat (Dev)"
 		}
 		if t, err := mygo.NewTray(mygo.TrayOptions{
 			ID:      trayID,
@@ -920,7 +914,7 @@ func desktop() {
 				{Label: quitLabel, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 			}),
 		}); err != nil {
-			log.Printf("vane: 创建系统托盘失败: %v", err)
+			log.Printf("open-chat: 创建系统托盘失败: %v", err)
 		} else {
 			if runtime.GOOS == "windows" {
 				t.OnClick(func() { _ = focusMainWindow() })
@@ -947,7 +941,7 @@ func desktop() {
 
 func appMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "Vane", Submenu: []*mygo.MenuItem{
+		{Label: "open-chat", Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleAbout},
 			updater.MenuItem(),
 			mygo.Separator(),
@@ -986,7 +980,7 @@ func serve(args []string) {
 
 	data, cache := dataDirs()
 	if err := migrateLegacyData(data, cache); err != nil {
-		log.Fatalf("Vane: %v", err)
+		log.Fatalf("open-chat: %v", err)
 	}
 	release, ok, err := acquireDataLock(data)
 	if err != nil {
@@ -994,9 +988,9 @@ func serve(args []string) {
 	}
 	if !ok {
 		if pid := host.Holder(data); pid > 0 {
-			fmt.Printf("Vane 已经在运行（pid %d），窗口在那边。\n", pid)
+			fmt.Printf("open-chat 已经在运行（pid %d），窗口在那边。\n", pid)
 		} else {
-			fmt.Printf("Vane 已经在运行（%s 被占用），窗口在那边。\n", filepath.Join(data, "vane.lock"))
+			fmt.Printf("open-chat 已经在运行（%s 被占用），窗口在那边。\n", filepath.Join(data, "vane.lock"))
 		}
 		return
 	}
@@ -1198,7 +1192,7 @@ func printPairSession(st host.RemoteStatus, sess host.ActivePairSession) {
 	if sess.ShareURL != "" {
 		fmt.Printf("  │ 配对链接:     %s\n", sess.ShareURL)
 	}
-	fmt.Println("  │ 在任意 Vane 桌面端或 Web 端点击「切换设备 → 添加远程机器」，粘贴上方链接即可连接。")
+	fmt.Println("  │ 在任意 open-chat 桌面端或 Web 端点击「切换设备 → 添加远程机器」，粘贴上方链接即可连接。")
 	fmt.Println("  └──────────────────────────────────────────────────────────")
 	fmt.Println()
 }
@@ -1357,7 +1351,7 @@ func printServeBanner(version, listenAddr, token, dataDir string) {
 		return fmt.Sprintf("http://%s/%s", h, query)
 	}
 
-	badge := boldGreen("VANE") + " " + green("v"+version)
+	badge := boldGreen("OPEN-CHAT") + " " + green("v"+version)
 	status := dim("ready")
 	if token == "" {
 		status += " " + yellow("(no-auth)")
@@ -1403,7 +1397,7 @@ func relay(args []string) {
 	}
 	rs := host.NewRelayServer(*token)
 	srv := &http.Server{Handler: rs.Handler()}
-	fmt.Printf("Vane %s blind relay listening on ws://%s\n", appVersion(), ln.Addr().String())
+	fmt.Printf("open-chat %s blind relay listening on ws://%s\n", appVersion(), ln.Addr().String())
 	if *token != "" {
 		fmt.Println("  auth: token required")
 	} else {

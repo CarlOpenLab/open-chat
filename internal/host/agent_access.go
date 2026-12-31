@@ -499,7 +499,7 @@ func (m *AgentAccessManager) rejectDataDirOverlap(realDir string) error {
 		dataResolved = filepath.Clean(dataAbs)
 	}
 	if pathWithinDir(realDir, dataResolved) || pathWithinDir(dataResolved, realDir) {
-		return fmt.Errorf("目录 %s 覆盖或位于 Vane 数据目录内，已拒绝以保护本地配置与凭证", realDir)
+		return fmt.Errorf("目录 %s 覆盖或位于 open-chat 数据目录内，已拒绝以保护本地配置与凭证", realDir)
 	}
 	return nil
 }

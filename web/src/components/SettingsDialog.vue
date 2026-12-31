@@ -171,9 +171,9 @@ const MANAGED_AGENT_SPECS = [
 ];
 
 const agents = computed(() => store.agents);
-const REPO_URL = "https://github.com/antdv-next/vane";
+const REPO_URL = "https://github.com/CarlOpenLab/open-chat";
 const ISSUES_URL = `${REPO_URL}/issues`;
-const DOWNLOAD_URL = "https://github.com/antdv-next/vane/releases/latest";
+const DOWNLOAD_URL = "https://github.com/CarlOpenLab/open-chat/releases/latest";
 // Installs that upgraded in-app before the rebrand are still launched from
 // x-chat.exe. mygo's updater keeps the running exe's name across updates, so
 // those installs need the installer once to switch to the Vane.exe launcher.
@@ -1030,7 +1030,7 @@ const activeNav = computed(() => {
 
         <div class="hidden md:flex pt-2.5 mt-2 border-0 border-t border-solid border-line px-2 items-center gap-1.5">
           <VaneLogo :size="16" class="flex-none" />
-          <div class="text-[11px] font-mono text-ink-3 truncate">Vane {{ store.boot?.version || "" }}</div>
+          <div class="text-[11px] font-mono text-ink-3 truncate">open-chat {{ store.boot?.version || "" }}</div>
         </div>
       </aside>
 
@@ -1753,7 +1753,7 @@ const activeNav = computed(() => {
               <div class="flex items-center gap-2.5 min-w-0">
                 <VaneLogo :size="36" class="flex-none shadow-card" />
                 <div class="min-w-0">
-                  <div class="text-[13px] fw-600 text-ink leading-tight">Vane</div>
+                  <div class="text-[13px] fw-600 text-ink leading-tight">open-chat</div>
                   <div class="text-[11px] text-ink-3 mt-[2px]">{{ currentLogoPreset.label }} · {{ currentLogoPreset.enLabel }}</div>
                 </div>
               </div>
@@ -1947,7 +1947,7 @@ const activeNav = computed(() => {
             <div class="rounded-[12px] border border-solid border-line bg-hover px-4 py-3.5 flex items-center gap-3.5">
               <VaneLogo :size="44" :decorative="false" class="flex-none shadow-card" />
               <div class="min-w-0 flex-1">
-                <div class="text-[14px] fw-600 text-ink leading-tight">Vane</div>
+                <div class="text-[14px] fw-600 text-ink leading-tight">open-chat</div>
                 <div class="text-[11.5px] text-ink-3 mt-[3px] font-mono">v{{ store.boot?.version || "—" }}</div>
               </div>
             </div>
@@ -1966,11 +1966,11 @@ const activeNav = computed(() => {
             >
               <div class="flex items-center gap-1.5 text-[12.5px] fw-600 text-warn">
                 <InfoCircleOutlined />
-                <span>请改用 Vane 启动</span>
+                <span>请改用 open-chat 启动</span>
               </div>
               <div class="mt-1.5">
                 当前仍通过旧启动器 <code class="font-mono">x-chat.exe</code> 运行，已不再支持自动更新。请安装新版
-                <code class="font-mono">Vane.exe</code>（配置与历史记录自动保留）。
+                <code class="font-mono">open-chat.exe</code>（配置与历史记录自动保留）。
               </div>
               <Button class="mt-2" size="small" @click="openExternalUrl(DOWNLOAD_URL)">下载安装器</Button>
             </div>

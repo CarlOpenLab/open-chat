@@ -17,7 +17,7 @@
  */
 import { readFileSync } from "node:fs";
 
-const BASELINE = "Vane";
+const BASELINE = "open-chat";
 
 const config = readFileSync(new URL("../mygo.config.ts", import.meta.url), "utf8");
 const match = config.match(/^\s*name:\s*["']([^"']+)["']\s*,?\s*$/m);
